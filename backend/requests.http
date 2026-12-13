@@ -1,0 +1,17 @@
+### Health
+GET http://localhost:4000/api/health
+
+### Register passenger
+POST http://localhost:4000/api/auth/register
+Content-Type: application/json
+
+{"name":"Demo Passenger","email":"passenger@example.com","password":"ChangeMe123!","role":"passenger"}
+
+### Login
+POST http://localhost:4000/api/auth/login
+Content-Type: application/json
+
+{"email":"passenger@example.com","password":"ChangeMe123!"}
+
+### Search rides
+GET http://localhost:4000/api/rides/search?origin=Pune&destination=Mumbai&seats=1

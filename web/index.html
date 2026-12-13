@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f9f6">
+  <title>GoTogether — Carpooling &amp; Intercity Rides</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="styles/extensions.css">
+</head>
+<body>
+  <div class="splash" id="splash" aria-hidden="true">
+    <div class="splash-mark"><span class="mark-icon">g</span></div>
+    <div class="splash-wordmark">go<span>together</span></div>
+    <p>Good trips are better shared.</p>
+  </div>
+
+  <header class="topbar">
+    <a class="brand" href="#home" data-screen="home" aria-label="GoTogether home">
+      <span class="brand-mark">g</span><span>go<span class="brand-light">together</span></span>
+    </a>
+    <nav class="desktop-nav" aria-label="Main navigation">
+      <button class="nav-link active" data-screen="home">Home</button>
+      <button class="nav-link" data-screen="search">Find a ride</button>
+      <button class="nav-link" data-screen="offer">Publish a ride</button>
+      <button class="nav-link" data-screen="trips">My trips</button>
+      <button class="nav-link" data-screen="profile">Profile</button>
+      <button class="nav-link hidden" id="adminNav" data-screen="admin">Admin</button>
+    </nav>
+    <div class="topbar-right">
+      <button class="icon-btn hidden" id="notifBellBtn" aria-label="Notifications" title="Notifications">
+        🔔<span class="notif-badge hidden" id="notifBadge">0</span>
+      </button>
+      <span id="accountName" class="account-name"></span>
+      <button class="button button-dark button-small" id="headerAuth">Log in</button>
+    </div>
+  </header>
+
+  <div id="notifDrawer" class="notif-drawer hidden" aria-label="Notifications panel"></div>
+
+  <main class="app-main">
+    <section class="screen active" id="screen-home" aria-labelledby="home-title">
+      <div class="home-hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> THE JOURNEY IS BETTER TOGETHER</p>
+          <h1 id="home-title">Your next seat<br>is <em>waiting.</em></h1>
+          <p class="hero-subtitle">Share intercity rides with verified drivers. Transparent cost-sharing, stopovers, and real-time trip chat.</p>
+          <div class="hero-trust"><span class="trust-avatars"><i>A</i><i>R</i><i>M</i></span><span>Travel together, arrive happier</span></div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="sun-disc"></div><div class="road-line"></div>
+          <div class="art-hill hill-back"></div><div class="art-hill hill-front"></div>
+          <div class="art-pin pin-one"></div><div class="art-pin pin-two"></div>
+          <div class="art-car"><div class="car-window"></div><div class="car-wheel wheel-one"></div><div class="car-wheel wheel-two"></div></div>
+          <span class="art-spark spark-one">✳</span><span class="art-spark spark-two">✳</span>
+        </div>
+      </div>
+
+      <section class="search-panel" aria-label="Search for a ride">
+        <div class="search-panel-heading"><div><p class="eyebrow">GO SOMEWHERE</p><h2>Find your ride</h2></div><span class="panel-icon">↗</span></div>
+        <form id="searchForm" class="search-form">
+          <label class="field field-location ac-wrap"><span class="field-icon origin-icon">●</span><span><small>FROM</small><input name="origin" data-ac="origin" placeholder="Leaving from" required autocomplete="off"></span></label>
+          <span class="route-connector" aria-hidden="true">···</span>
+          <label class="field field-location ac-wrap"><span class="field-icon destination-icon">●</span><span><small>TO</small><input name="destination" data-ac="destination" placeholder="Going to" required autocomplete="off"></span></label>
+          <label class="field field-date"><span class="field-icon">▣</span><span><small>DATE</small><input name="date" type="date"></span></label>
+          <label class="field field-seats"><span class="field-icon">♙</span><span><small>SEATS</small><select name="seats"><option value="1">1 seat</option><option value="2">2 seats</option><option value="3">3 seats</option><option value="4">4 seats</option></select></span></label>
+          <button class="button button-primary search-submit" type="submit"><span>Search rides</span><span aria-hidden="true">→</span></button>
+        </form>
+      </section>
+
+      <section class="home-lower">
+        <div class="section-heading"><div><p class="eyebrow">A LITTLE INSPIRATION</p><h2>Popular places to go</h2></div><button class="text-button" data-screen="search">See all routes <span>→</span></button></div>
+        <div class="destination-grid">
+          <button class="destination-card destination-pune" data-from="Pune" data-to="Mumbai"><span class="destination-label">WEST COAST FAVOURITE</span><strong>Pune <i>→</i> Mumbai</strong><span>Stopovers at Lonavala &amp; Navi Mumbai</span></button>
+          <button class="destination-card destination-delhi" data-from="Delhi" data-to="Jaipur"><span class="destination-label">A CLASSIC GETAWAY</span><strong>Delhi <i>→</i> Jaipur</strong><span>Expressway rides every hour</span></button>
+          <button class="destination-card destination-bengaluru" data-from="Bengaluru" data-to="Mysuru"><span class="destination-label">SHORT &amp; SWEET</span><strong>Bengaluru <i>→</i> Mysuru</strong><span>Easy weekend escape</span></button>
+        </div>
+      </section>
+    </section>
+
+    <section class="screen" id="screen-search" aria-labelledby="resultsTitle">
+      <div class="page-heading"><p class="eyebrow">YOUR NEXT JOURNEY</p><h1 id="resultsTitle">Available rides</h1><p class="muted" id="resultsSummary">Search a route or browse all upcoming shared journeys.</p></div>
+      <div class="search-edit-bar">
+        <form id="quickSearchForm" class="quick-search-form">
+          <label class="ac-wrap"><small>FROM</small><input name="origin" data-ac="origin" placeholder="Leaving from" autocomplete="off"></label>
+          <span>→</span>
+          <label class="ac-wrap"><small>TO</small><input name="destination" data-ac="destination" placeholder="Going to" autocomplete="off"></label>
+          <label class="quick-date"><small>DATE</small><input name="date" type="date"></label>
+          <label class="quick-seats"><small>SEATS</small><select name="seats"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+          <button class="button button-primary" type="submit">Search</button>
+        </form>
+      </div>
+
+      <div class="results-toolbar">
+        <span id="resultCount" class="result-count">Search for a route to begin</span>
+        <div class="toolbar-actions">
+          <select id="sortSelect" class="sort-select" aria-label="Sort rides">
+            <option value="earliest">Sort: Earliest departure</option>
+            <option value="lowest_price">Sort: Lowest price</option>
+            <option value="closest_departure">Sort: Closest to departure</option>
+            <option value="closest_arrival">Sort: Closest to arrival</option>
+            <option value="shortest">Sort: Shortest ride</option>
+          </select>
+          <button class="button button-outline button-small" id="saveAlertBtn">🔔 Create ride alert</button>
+        </div>
+      </div>
+
+      <div class="search-layout">
+        <aside class="filter-sidebar" id="filterSidebar">
+          <div class="filter-group">
+            <h4>Departure time</h4>
+            <label class="check-row"><input type="checkbox" name="slot" value="before_06"> Before 06:00</label>
+            <label class="check-row"><input type="checkbox" name="slot" value="06_12"> 06:00 – 12:00</label>
+            <label class="check-row"><input type="checkbox" name="slot" value="12_18"> 12:01 – 18:00</label>
+            <label class="check-row"><input type="checkbox" name="slot" value="after_18"> After 18:00</label>
+          </div>
+          <div class="filter-group">
+            <h4>Trust &amp; booking</h4>
+            <label class="check-row"><input type="checkbox" id="fVerified"> Verified profile only</label>
+            <label class="check-row"><input type="checkbox" id="fInstant"> ⚡ Instant booking</label>
+            <label class="check-row"><input type="checkbox" id="fLadies"> ♀ Ladies-only rides</label>
+          </div>
+          <div class="filter-group">
+            <h4>Comfort</h4>
+            <label class="check-row"><input type="checkbox" id="fMax2"> Max 2 in the back</label>
+            <label class="check-row"><input type="checkbox" id="fSmoking"> Smoking allowed</label>
+            <label class="check-row"><input type="checkbox" id="fPets"> Pets allowed</label>
+          </div>
+          <button class="button button-outline button-small" id="clearFiltersBtn" type="button">Reset filters</button>
+        </aside>
+        <div class="ride-list" id="results">
+          <div class="empty-state"><span class="empty-icon">↗</span><h3>Where would you like to go?</h3><p>Enter your start and destination above or click Search to view upcoming rides.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-details" aria-labelledby="detailTitle">
+      <button class="back-link" data-screen="search">← <span>Back to rides</span></button>
+      <div id="rideDetail" class="detail-content"><div class="loading-card">Loading ride details…</div></div>
+    </section>
+
+    <section class="screen" id="screen-confirmation" aria-labelledby="confirmationTitle">
+      <div class="confirmation-wrap" id="confirmationContent"></div>
+    </section>
+
+    <section class="screen" id="screen-trips" aria-labelledby="tripsTitle">
+      <div class="page-heading page-heading-row">
+        <div><p class="eyebrow">ALL THE GOOD PLANS</p><h1 id="tripsTitle">My trips</h1><p class="muted">Booked seats, driver rides, live chat, PIN verification, and ratings.</p></div>
+        <button class="button button-outline" id="refreshTrips">↻ <span>Refresh</span></button>
+      </div>
+      <div class="trip-tabs" role="tablist" aria-label="Trip tabs">
+        <button class="active" data-trip-view="booked" role="tab">Booked rides</button>
+        <button data-trip-view="offered" role="tab">Published rides (Driver)</button>
+      </div>
+      <div class="trip-tabs" id="tripStatusTabs" role="tablist" aria-label="Trip filters">
+        <button class="active" data-trip-filter="all" role="tab">All</button>
+        <button data-trip-filter="upcoming" role="tab">Upcoming</button>
+        <button data-trip-filter="past" role="tab">Past / Cancelled</button>
+      </div>
+      <div id="bookings" class="trip-list"></div>
+    </section>
+
+    <section class="screen" id="screen-profile" aria-labelledby="profileTitle">
+      <div class="page-heading"><p class="eyebrow">YOUR GO TOGETHER</p><h1 id="profileTitle">Profile, Garage &amp; Wallet</h1><p class="muted">Verification badges, travel preferences, vehicles, reviews, and escrow payouts.</p></div>
+      <div id="profileContent"></div>
+    </section>
+
+    <section class="screen" id="screen-auth" aria-labelledby="authTitle">
+      <div class="auth-layout">
+        <div class="auth-art"><span class="auth-art-orbit orbit-a"></span><span class="auth-art-orbit orbit-b"></span><div class="auth-car"><div></div><i></i><i></i></div><p>Better journeys.<br><em>Shared together.</em></p><small>Find your people. Find your way.</small></div>
+        <div class="auth-card">
+          <button class="back-link" data-screen="home">← <span>Back to home</span></button>
+          <p class="eyebrow">WELCOME TO GO TOGETHER</p><h1 id="authTitle">Good to see you.</h1><p class="muted" id="authHint">Sign in with Email, Phone OTP, or OAuth.</p>
+          <div class="oauth-row">
+            <button type="button" class="oauth-btn" data-oauth="google">G Continue with Google</button>
+            <button type="button" class="oauth-btn" data-oauth="apple"> Continue with Apple</button>
+          </div>
+          <div class="divider-or">OR</div>
+          <div class="auth-tabs" role="tablist">
+            <button id="loginTab" class="active" type="button" role="tab">Email Login</button>
+            <button id="registerTab" type="button" role="tab">Create Account</button>
+            <button id="otpTab" type="button" role="tab">Phone OTP</button>
+          </div>
+          <form id="authForm" class="stack-form">
+            <label id="nameWrap" class="form-field hidden">Your name<input name="name" id="authName" placeholder="e.g. Aanya Shah" autocomplete="name"></label>
+            <label id="emailWrap" class="form-field">Email address<input name="email" type="email" placeholder="you@example.com" autocomplete="email"></label>
+            <label id="passwordWrap" class="form-field">Password<input name="password" type="password" minlength="10" placeholder="At least 10 characters" autocomplete="current-password"></label>
+            <label id="roleWrap" class="form-field hidden">Primary role<select name="role"><option value="passenger">Traveller / Passenger</option><option value="driver">Driver &amp; Traveller</option></select></label>
+            <div id="otpWrap" class="stack-form hidden">
+              <label class="form-field">Phone number<input name="phone" id="otpPhone" placeholder="+91 98765 43210" autocomplete="tel"></label>
+              <button type="button" class="button button-outline button-small" id="requestOtpBtn">Send 6-digit OTP</button>
+              <div id="otpCodeWrap" class="stack-form hidden">
+                <label class="form-field">Enter OTP code<input name="otpCode" id="otpCodeInput" placeholder="6-digit code" maxlength="6"></label>
+                <label class="form-field">Your name (for new accounts)<input name="otpName" id="otpNameInput" placeholder="Optional for existing users"></label>
+              </div>
+            </div>
+            <button class="button button-primary button-wide" id="authSubmit" type="submit">Log in <span>→</span></button>
+          </form>
+          <p class="auth-note">By continuing, you agree to be kind, respectful and safe on every shared ride.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-offer" aria-labelledby="offerTitle">
+      <button class="back-link" data-screen="profile">← <span>Back to profile</span></button>
+      <div class="page-heading"><p class="eyebrow">SHARE YOUR JOURNEY</p><h1 id="offerTitle">Publish a ride</h1><p class="muted">Set your route, stopovers, comfort options, and fair cost-sharing price.</p></div>
+      <div id="offerContent"></div>
+    </section>
+
+    <section class="screen" id="screen-track" aria-labelledby="trackTitle">
+      <button class="back-link" data-screen="home">← <span>GoTogether Home</span></button>
+      <div id="trackContent"><div class="loading-card">Loading live trip status…</div></div>
+    </section>
+
+    <section class="screen" id="screen-admin" aria-labelledby="adminTitle">
+      <div class="page-heading page-heading-row">
+        <div><p class="eyebrow">GO TOGETHER OPERATIONS</p><h1 id="adminTitle">Admin moderation console</h1><p class="muted">Verify drivers &amp; government IDs, resolve safety reports, and manage promo codes.</p></div>
+        <button class="button button-outline" id="loadAdmin">↻ <span>Refresh console</span></button>
+      </div>
+      <div id="adminContent"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Mobile navigation">
+    <button class="bottom-link active" data-screen="home"><span>⌂</span><small>Home</small></button>
+    <button class="bottom-link" data-screen="search"><span>⌕</span><small>Search</small></button>
+    <button class="bottom-link" data-screen="offer"><span>⊕</span><small>Publish</small></button>
+    <button class="bottom-link" data-screen="trips"><span>▣</span><small>Trips</small></button>
+    <button class="bottom-link" data-screen="profile"><span>◯</span><small>Profile</small></button>
+  </nav>
+
+  <div id="modalRoot"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
