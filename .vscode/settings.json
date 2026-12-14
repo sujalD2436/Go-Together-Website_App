@@ -1,0 +1,18 @@
+{
+  "files.exclude": {
+    "flutter": true
+  },
+  "search.exclude": {
+    "flutter/**": true
+  },
+  "files.watcherExclude": {
+    "flutter/**": true
+  },
+  "java.import.exclusions": [
+    "flutter/**"
+  ],
+  "dart.analysisExcludedFolders": [
+    "C:/Users/samir/Desktop/Go_Together_Project/flutter"
+  ],
+  "java.configuration.updateBuildConfiguration": "interactive"
+}

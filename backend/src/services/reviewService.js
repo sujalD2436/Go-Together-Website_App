@@ -1,6 +1,6 @@
 const db = require('../config/database');
 const { createNotification } = require('./notificationService');
-const { optStr, toMysqlDatetime } = require('../utils/helpers');
+const { str, toMysqlDatetime } = require('../utils/helpers');
 
 function httpError(message, status = 400) {
   const err = new Error(message);
@@ -53,6 +53,7 @@ async function submitReview(reviewerId, { bookingId, rating, drivingSkill = null
   if (!Number.isInteger(rVal) || rVal < 1 || rVal > 5) {
     throw httpError('Rating must be an integer between 1 and 5');
   }
+  if (!str(comment, 1000)) throw httpError('A written review is required (max 1000 characters)');
   const dVal = drivingSkill != null && drivingSkill !== '' ? Number(drivingSkill) : null;
   if (dVal != null && (!Number.isInteger(dVal) || dVal < 1 || dVal > 5)) {
     throw httpError('Driving skill rating must be between 1 and 5');
@@ -79,6 +80,7 @@ async function submitReview(reviewerId, { bookingId, rating, drivingSkill = null
     }
 
     const reviewerRole = isPassenger ? 'passenger' : 'driver';
+    if (isPassenger && dVal == null) throw httpError('A driving skill rating is required when reviewing a driver');
     const revieweeId = isPassenger ? b.driver_id : b.passenger_id;
 
     const [existing] = await conn.execute(
@@ -93,7 +95,7 @@ async function submitReview(reviewerId, { bookingId, rating, drivingSkill = null
     const [ins] = await conn.execute(
       `INSERT INTO reviews (ride_id, booking_id, reviewer_id, reviewee_id, reviewer_role, rating, driving_skill, comment, is_published, reveal_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?)`,
-      [b.ride_id, bookingId, reviewerId, revieweeId, reviewerRole, rVal, isPassenger ? dVal : null, optStr(comment, 1000), revealAt]
+      [b.ride_id, bookingId, reviewerId, revieweeId, reviewerRole, rVal, isPassenger ? dVal : null, comment.trim(), revealAt]
     );
 
     const [counterpart] = await conn.execute(

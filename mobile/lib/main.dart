@@ -45,22 +45,31 @@ class _GoTogetherAppState extends State<GoTogetherApp> {
         migrateLegacySession = true;
         restoredSession = AppSession(
           token: oldToken,
-          user: AppUser(id: null, name: 'GoTogether member', email: '',
-            role: preferences.getString('role') ?? 'passenger'),
+          user: AppUser(
+              id: null,
+              name: 'GoTogether member',
+              email: '',
+              role: preferences.getString('role') ?? 'passenger'),
         );
       }
     }
     _api.token = restoredSession?.token ?? '';
     _session = restoredSession;
     if (mounted) setState(() => _ready = true);
-    if (restoredSession != null) _validateSession(restoredSession, preferences, migrateLegacy: migrateLegacySession);
+    if (restoredSession != null) {
+      _validateSession(restoredSession, preferences,
+          migrateLegacy: migrateLegacySession);
+    }
   }
 
-  Future<void> _validateSession(AppSession restored, SharedPreferences preferences, {bool migrateLegacy = false}) async {
+  Future<void> _validateSession(
+      AppSession restored, SharedPreferences preferences,
+      {bool migrateLegacy = false}) async {
     try {
       final response = await _api.get('/me');
       if (_session?.token != restored.token) return;
-      final user = AppUser.fromJson(Map<String, dynamic>.from(response['user'] as Map));
+      final user =
+          AppUser.fromJson(Map<String, dynamic>.from(response['user'] as Map));
       final refreshed = AppSession(token: restored.token, user: user);
       await preferences.setString('gt_session', jsonEncode(refreshed.toJson()));
       if (migrateLegacy) {
@@ -69,7 +78,8 @@ class _GoTogetherAppState extends State<GoTogetherApp> {
       }
       if (mounted) setState(() => _session = refreshed);
     } on ApiException catch (error) {
-      if (_session?.token == restored.token && (error.statusCode == 401 || error.statusCode == 403)) {
+      if (_session?.token == restored.token &&
+          (error.statusCode == 401 || error.statusCode == 403)) {
         await _logout();
       }
     } catch (_) {}
@@ -118,31 +128,45 @@ class _GoTogetherAppState extends State<GoTogetherApp> {
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xffdce5dd))),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xffdce5dd))),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: forest, width: 1.5)),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Color(0xffdce5dd))),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Color(0xffdce5dd))),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: forest, width: 1.5)),
           labelStyle: const TextStyle(color: mutedInk, fontSize: 12),
           helperStyle: const TextStyle(color: mutedInk, fontSize: 9),
         ),
-        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
           backgroundColor: forest,
           foregroundColor: Colors.white,
           minimumSize: const Size(0, 47),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         )),
-        outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
           foregroundColor: forestDark,
           minimumSize: const Size(0, 45),
           side: const BorderSide(color: Color(0xffcfddd4)),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         )),
       ),
       home: _ready
-          ? MainShell(api: _api, session: _session,
-              onAuthenticated: _acceptSession, onLogout: _logout)
+          ? MainShell(
+              api: _api,
+              session: _session,
+              onAuthenticated: _acceptSession,
+              onLogout: _logout)
           : const _BootSplash(),
     );
   }
@@ -152,17 +176,30 @@ class _BootSplash extends StatelessWidget {
   const _BootSplash();
   @override
   Widget build(BuildContext context) => const Scaffold(
-        body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          GoMark(size: 62), SizedBox(height: 13), BrandLockup(),
-          SizedBox(height: 8), Text('Good trips are better shared.', style: TextStyle(color: mutedInk, fontSize: 12)),
-          SizedBox(height: 24), SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+        body: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          GoMark(size: 62),
+          SizedBox(height: 13),
+          BrandLockup(),
+          SizedBox(height: 8),
+          Text('Good trips are better shared.',
+              style: TextStyle(color: mutedInk, fontSize: 12)),
+          SizedBox(height: 24),
+          SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2)),
         ])),
       );
 }
 
 class MainShell extends StatefulWidget {
-  const MainShell({super.key, required this.api, required this.session,
-    required this.onAuthenticated, required this.onLogout});
+  const MainShell(
+      {super.key,
+      required this.api,
+      required this.session,
+      required this.onAuthenticated,
+      required this.onLogout});
   final GoTogetherApi api;
   final AppSession? session;
   final Future<void> Function(AppSession) onAuthenticated;
@@ -193,19 +230,21 @@ class MainShellState extends State<MainShell> {
   }
 
   Future<void> _openRide(Ride ride) => Navigator.of(context).push<void>(
-        MaterialPageRoute(builder: (_) => RideDetailsPage(
-          api: widget.api,
-          rideId: ride.id,
-          user: widget.session?.user,
-          onLogin: _openAuth,
-          onTrips: () => selectTab(2),
-          onHome: () => selectTab(0),
-        )),
+        MaterialPageRoute(
+            builder: (_) => RideDetailsPage(
+                  api: widget.api,
+                  rideId: ride.id,
+                  user: widget.session?.user,
+                  onLogin: _openAuth,
+                  onTrips: () => selectTab(2),
+                  onHome: () => selectTab(0),
+                )),
       );
 
   Future<void> _openDriverTools() async {
     if (widget.session?.user.role != 'driver') {
-      showNotice(context, 'Driver tools are available to driver accounts.', error: true);
+      showNotice(context, 'Driver tools are available to driver accounts.',
+          error: true);
       return;
     }
     await Navigator.of(context).push<void>(
@@ -226,9 +265,8 @@ class MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final user = widget.session?.user;
     final pages = <Widget>[
-      HomePage(user: user,
-        onFind: () => selectTab(1),
-        onRoute: _openPresetRoute),
+      HomePage(
+          user: user, onFind: () => selectTab(1), onRoute: _openPresetRoute),
       SearchPage(
         key: ValueKey('search-$_presetVersion'),
         api: widget.api,
@@ -236,8 +274,12 @@ class MainShellState extends State<MainShell> {
         initialOrigin: _presetOrigin,
         initialDestination: _presetDestination,
       ),
-      TripsPage(key: ValueKey('trips-$_tripsVersion'), api: widget.api, user: user,
-        onLogin: _openAuth, onFind: () => selectTab(1)),
+      TripsPage(
+          key: ValueKey('trips-$_tripsVersion'),
+          api: widget.api,
+          user: user,
+          onLogin: _openAuth,
+          onFind: () => selectTab(1)),
       ProfilePage(
         user: user,
         onLogin: _openAuth,
@@ -247,23 +289,35 @@ class MainShellState extends State<MainShell> {
         onDriverTools: _openDriverTools,
       ),
     ];
-    final labels = ['Home', 'Search', 'My trips', 'Profile'];
     return Scaffold(
       appBar: AppBar(
         title: const BrandLockup(compact: true),
         actions: [
           if (user == null)
-            Padding(padding: const EdgeInsets.only(right: 12), child: TextButton(
-              onPressed: _openAuth,
-              child: const Text('Log in'),
-            ))
+            Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: TextButton(
+                  onPressed: _openAuth,
+                  child: const Text('Log in'),
+                ))
           else
-            Padding(padding: const EdgeInsets.only(right: 16), child: InkWell(
-              borderRadius: BorderRadius.circular(30),
-              onTap: () => selectTab(3),
-              child: CircleAvatar(radius: 17, backgroundColor: forest,
-                child: Text(_initial(user.name), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800))),
-            )),
+            Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(30),
+                  onTap: () => selectTab(3),
+                  child: CircleAvatar(
+                      radius: 17,
+                      backgroundColor: forest,
+                      child: Text(
+                          user.name.trim().isEmpty
+                              ? 'G'
+                              : user.name.trim()[0].toUpperCase(),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800))),
+                )),
         ],
       ),
       body: IndexedStack(index: _selectedTab, children: pages),
@@ -271,10 +325,19 @@ class MainShellState extends State<MainShell> {
         selectedIndex: _selectedTab,
         onDestinationSelected: selectTab,
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+          NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home),
+              label: 'Home'),
           NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
-          NavigationDestination(icon: Icon(Icons.luggage_outlined), selectedIcon: Icon(Icons.luggage), label: 'My trips'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
+          NavigationDestination(
+              icon: Icon(Icons.luggage_outlined),
+              selectedIcon: Icon(Icons.luggage),
+              label: 'My trips'),
+          NavigationDestination(
+              icon: Icon(Icons.person_outline),
+              selectedIcon: Icon(Icons.person),
+              label: 'Profile'),
         ],
       ),
     );

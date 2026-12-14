@@ -55,6 +55,15 @@ router.get('/:id', asyncRoute(async (req, res) => {
   );
   if (!rows.length) return res.status(404).json({ error: 'Ride not found' });
   const ride = rows[0];
+  // The live share token is a bearer secret. Keep the public ride detail API
+  // from disclosing it; booked passengers receive their link from /bookings/my.
+  const {
+    live_share_token: _liveShareToken,
+    current_lat: _currentLat,
+    current_lng: _currentLng,
+    last_location_at: _lastLocationAt,
+    ...publicRide
+  } = ride;
   const [stops] = await db.execute(
     `SELECT * FROM ride_stops WHERE ride_id = ? ORDER BY stop_order`,
     [req.params.id]
@@ -88,7 +97,7 @@ router.get('/:id', asyncRoute(async (req, res) => {
 
   res.json({
     ride: {
-      ...ride,
+      ...publicRide,
       max_2_in_back: Boolean(ride.max_2_in_back),
       ladies_only: Boolean(ride.ladies_only),
       segment_seats_available: segmentSeatsAvailable,

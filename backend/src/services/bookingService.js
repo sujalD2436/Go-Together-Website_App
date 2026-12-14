@@ -474,7 +474,12 @@ async function getMyBookings(userId) {
      ORDER BY b.created_at DESC LIMIT 200`,
     [userId]
   );
-  return rows;
+  return rows.map((booking) => ({
+    ...booking,
+    // Cancelled/declined requests should not retain access to the public
+    // emergency tracking link.
+    live_share_token: ['confirmed', 'completed'].includes(booking.status) ? booking.live_share_token : null,
+  }));
 }
 
 module.exports = {

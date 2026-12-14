@@ -6,6 +6,7 @@ const safetyService = require('../services/safetyService');
 const router = express.Router();
 
 router.get('/track/:token', asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const data = await safetyService.getPublicLiveTrip(req.params.token);
   res.json(data);
 }));

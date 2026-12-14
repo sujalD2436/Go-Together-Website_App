@@ -77,7 +77,24 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
     token: dReg.data.token,
     body: { phone: '+919800000007', licenseNumber: 'MH12M7', vehicleMake: 'MG', vehicleModel: 'Astor', vehiclePlate: 'MH12M70001' },
   });
-  await db.execute("UPDATE driver_profiles SET verification_status='verified' WHERE user_id=?", [dReg.data.user.id]);
+  const driverQueue = await api('/admin/drivers?status=pending', { token: adminToken });
+  const queuedDriver = driverQueue.data.drivers.find((driver) => Number(driver.user_id) === Number(dReg.data.user.id));
+  assert.ok(queuedDriver, 'Pending driver profiles should appear in the moderation queue');
+  const driverVerify = await api(`/admin/drivers/${queuedDriver.id}/verify`, {
+    method: 'POST', token: adminToken, body: { status: 'verified', reviewNotes: 'M7 verification test' },
+  });
+  assert.equal(driverVerify.status, 200);
+
+  await db.execute(
+    "UPDATE users SET gov_id_status='pending', gov_id_type='Test ID', gov_id_number_masked='****0007', gov_id_doc_url='https://example.test/id.pdf' WHERE id=?",
+    [pReg.data.user.id]
+  );
+  const govIdQueue = await api('/admin/gov-ids?status=pending', { token: adminToken });
+  assert.ok(govIdQueue.data.users.some((member) => Number(member.id) === Number(pReg.data.user.id)));
+  const govIdVerify = await api(`/admin/gov-ids/${pReg.data.user.id}/verify`, {
+    method: 'POST', token: adminToken, body: { status: 'verified', reviewNotes: 'M7 verification test' },
+  });
+  assert.equal(govIdVerify.status, 200);
 
   const preview = await api('/rides/route-preview', { method: 'POST', body: { origin: 'Pune', destination: 'Mumbai' } });
   const rec = preview.data.alternatives[0].pricing.recommendedPrice;
@@ -89,19 +106,17 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
   const rideId = pub.data.id;
   createdRideIds.push(rideId);
 
+  // Bearer tracking secrets stay out of public ride search/detail responses.
+  const publicRide = await api(`/rides/${rideId}`);
+  assert.equal(publicRide.status, 200);
+  assert.equal(publicRide.data.ride.live_share_token, undefined);
+  assert.equal(publicRide.data.ride.current_lat, undefined);
+
   // Live Trip Sharing link (unauthenticated public view)
   const trackBefore = await api(`/safety/track/${pub.data.liveShareToken}`);
   assert.equal(trackBefore.status, 200);
   assert.equal(trackBefore.data.trip.origin, 'Pune');
   assert.equal(trackBefore.data.trip.vehicle_plate, 'MH12M70001');
-
-  // Driver updates live coordinates
-  const locUpd = await api(`/safety/track/${rideId}/location`, {
-    method: 'POST',
-    token: dReg.data.token,
-    body: { lat: 18.7557, lng: 73.4091 },
-  });
-  assert.equal(locUpd.status, 200);
 
   // 2 passengers book
   const b1 = await api('/bookings', { method: 'POST', token: pReg.data.token, body: { rideId, seats: 1, paymentMethod: 'cash' } });
@@ -109,9 +124,31 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
   assert.equal(b1.status, 201);
   assert.equal(b2.status, 201);
 
+  // Driver shares live coordinates only while the ride is active.
+  const started = await api(`/rides/${rideId}/start`, { method: 'POST', token: dReg.data.token });
+  assert.equal(started.status, 200);
+  const locUpd = await api(`/safety/track/${rideId}/location`, {
+    method: 'POST', token: dReg.data.token, body: { lat: 18.7557, lng: 73.4091 },
+  });
+  assert.equal(locUpd.status, 200);
+  const badLoc = await api(`/safety/track/${rideId}/location`, {
+    method: 'POST', token: dReg.data.token, body: { lat: 140, lng: 73.4 },
+  });
+  assert.equal(badLoc.status, 400);
+  const publicRideAfterLocation = await api(`/rides/${rideId}`);
+  assert.equal(publicRideAfterLocation.data.ride.live_share_token, undefined);
+  assert.equal(publicRideAfterLocation.data.ride.current_lat, undefined);
+  const publicTrackingAfterLocation = await api(`/safety/track/${pub.data.liveShareToken}`);
+  assert.equal(Number(publicTrackingAfterLocation.data.trip.current_lat), 18.7557);
+  assert.equal(Number(publicTrackingAfterLocation.data.trip.current_lng), 73.4091);
+
   // Complete ride
   const comp = await api(`/rides/${rideId}/complete`, { method: 'POST', token: dReg.data.token });
   assert.equal(comp.status, 200);
+  const closedLocation = await api(`/safety/track/${rideId}/location`, {
+    method: 'POST', token: dReg.data.token, body: { lat: 18.8, lng: 73.5 },
+  });
+  assert.equal(closedLocation.status, 409, 'Location writes should stop after ride completion');
 
   // Passenger 1 reviews Driver -> stays BLIND until Driver reviews back!
   const rev1 = await api('/reviews', {
@@ -139,6 +176,7 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
   assert.equal(dPubAfter.data.member.rating_count, 1);
   assert.equal(dPubAfter.data.member.rating_avg, 5);
   assert.equal(dPubAfter.data.member.driving_skill_avg, 5);
+  assert.equal(dPubAfter.data.member.experience.level, 'Intermediate', 'Completed rides should update the member experience level');
 
   // Passenger 2 reviews Driver, simulate 14-day window expiration
   const rev3 = await api('/reviews', {
@@ -149,8 +187,10 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
   assert.equal(rev3.data.isPublished, false);
   await db.execute('UPDATE reviews SET reveal_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?', [rev3.data.id]);
 
-  const myRev = await api('/reviews/my', { token: dReg.data.token });
-  assert.equal(myRev.data.received.length, 2, 'Expired blind review should auto-publish on retrieval');
+  const expiredProfile = await api(`/profile/${dReg.data.user.id}`);
+  assert.equal(expiredProfile.status, 200);
+  assert.equal(expiredProfile.data.member.rating_count, 2, 'Public profile reads must reveal reviews at the 14-day deadline');
+  assert.equal(expiredProfile.data.member.reviews.length, 2);
 
   // Safety Report & Admin Moderation
   const rep = await api('/safety/reports', {
@@ -159,6 +199,11 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
     body: { reportedUserId: p2Reg.data.user.id, rideId, category: 'no_show', description: 'Late at pickup point' },
   });
   assert.equal(rep.status, 201);
+  const badRep = await api('/safety/reports', {
+    method: 'POST', token: pReg.data.token,
+    body: { reportedUserId: 999999999, category: 'other', description: 'Invalid target' },
+  });
+  assert.equal(badRep.status, 404);
 
   const adminOv = await api('/admin/overview', { token: adminToken });
   assert.equal(adminOv.status, 200);
@@ -183,4 +228,8 @@ test('Two-way blind ratings (dual submit + 14-day auto-reveal), live trip sharin
     body: { code: promoCode, discountType: 'fixed', discountValue: 75, minOrder: 200 },
   });
   assert.equal(pCreate.status, 201);
+  const promoStatus = await api(`/admin/promos/${pCreate.data.id}/status`, {
+    method: 'POST', token: adminToken, body: { isActive: false },
+  });
+  assert.equal(promoStatus.status, 200);
 });

@@ -2,6 +2,7 @@ const db = require('../config/database');
 const { USER_AUTH_COLS } = require('../middleware/auth');
 const { computeExperience } = require('./experienceService');
 const { sanitizeUser } = require('./authService');
+const { revealExpiredReviews } = require('./reviewService');
 const { str, optStr, phoneOk, normalizePhone } = require('../utils/helpers');
 
 function httpError(message, status = 400) {
@@ -45,6 +46,9 @@ async function getMyFullProfile(userId) {
 }
 
 async function getPublicProfile(userId) {
+  // Reveal reviews at the 14-day deadline even when neither member opens their
+  // review inbox. This keeps public ratings accurate on the first profile read.
+  await revealExpiredReviews();
   const [users] = await db.execute(
     `SELECT id, name, avatar_url, bio, gender, email_verified, phone_verified, gov_id_status,
             chattiness, pref_music, pref_smoking, pref_pets, completed_rides_count,

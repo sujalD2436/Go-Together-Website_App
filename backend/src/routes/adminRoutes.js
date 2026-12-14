@@ -140,6 +140,21 @@ router.post('/promos', asyncRoute(async (req, res) => {
   }
 }));
 
+router.post('/promos/:id/status', asyncRoute(async (req, res) => {
+  const { isActive } = req.body || {};
+  if (typeof isActive !== 'boolean') return res.status(400).json({ error: 'isActive must be true or false' });
+  const [result] = await db.execute('UPDATE promo_codes SET is_active = ? WHERE id = ?', [isActive, req.params.id]);
+  if (!result.affectedRows) {
+    const [existing] = await db.execute('SELECT id FROM promo_codes WHERE id = ?', [req.params.id]);
+    if (!existing.length) return res.status(404).json({ error: 'Promo code not found' });
+  }
+  await db.execute(
+    'INSERT INTO admin_audit_logs(admin_id, action, entity_type, entity_id, details) VALUES(?,?,?,?,?)',
+    [req.user.id, isActive ? 'promo_activated' : 'promo_deactivated', 'promo_code', Number(req.params.id), JSON.stringify({ isActive })]
+  );
+  res.json({ message: `Promo ${isActive ? 'activated' : 'deactivated'}` });
+}));
+
 router.get('/rides', asyncRoute(async (req, res) => {
   const [rows] = await db.query(
     `SELECT r.*, u.name AS driver_name, u.email AS driver_email FROM rides r JOIN users u ON u.id = r.driver_id ORDER BY r.created_at DESC LIMIT 500`

@@ -38,7 +38,8 @@ class GoTogetherApi {
     String path, {
     Map<String, String>? query,
   }) async {
-    final response = await _send(() => http.get(_uri(path, query), headers: _headers));
+    final response =
+        await _send(() => http.get(_uri(path, query), headers: _headers));
     return _decode(response);
   }
 
@@ -86,7 +87,8 @@ class GoTogetherApi {
   }
 
   Future<AppSession> login(String email, String password) async {
-    final data = await post('/auth/login', {'email': email, 'password': password});
+    final data =
+        await post('/auth/login', {'email': email, 'password': password});
     return AppSession.fromJson(data);
   }
 
@@ -151,6 +153,57 @@ class GoTogetherApi {
         .toList();
   }
 
+  Future<Map<String, dynamic>> myReviews() => get('/reviews/my');
+
+  Future<List<Map<String, dynamic>>> myPublishedRides() async {
+    final data = await get('/rides/my');
+    return (data['rides'] as List? ?? const [])
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> submitReview({
+    required int bookingId,
+    required int rating,
+    required int? drivingSkill,
+    required String comment,
+  }) =>
+      post('/reviews', {
+        'bookingId': bookingId,
+        'rating': rating,
+        if (drivingSkill != null) 'drivingSkill': drivingSkill,
+        'comment': comment,
+      });
+
+  Future<Map<String, dynamic>> reportSafety({
+    required int? reportedUserId,
+    required int? rideId,
+    required String category,
+    required String description,
+  }) =>
+      post('/safety/reports', {
+        if (reportedUserId != null) 'reportedUserId': reportedUserId,
+        if (rideId != null) 'rideId': rideId,
+        'category': category,
+        'description': description,
+      });
+
+  Future<Map<String, dynamic>> publicTripTracking(String shareToken) =>
+      get('/safety/track/$shareToken');
+
+  Future<Map<String, dynamic>> shareLiveLocation({
+    required int rideId,
+    required double latitude,
+    required double longitude,
+  }) =>
+      post('/safety/track/$rideId/location', {
+        'lat': latitude,
+        'lng': longitude,
+      });
+
+  Future<Map<String, dynamic>> changeRideStatus(int rideId, String action) =>
+      post('/rides/$rideId/$action');
+
   Future<void> cancelBooking(int id) async {
     await post('/bookings/$id/cancel');
   }
@@ -164,7 +217,8 @@ class GoTogetherApi {
 
   Future<String> saveDriverProfile(Map<String, dynamic> profile) async {
     final data = await post('/drivers/profile', profile);
-    return data['message']?.toString() ?? 'Driver profile submitted for review.';
+    return data['message']?.toString() ??
+        'Driver profile submitted for review.';
   }
 
   Future<Map<String, dynamic>> publishRide(Map<String, dynamic> ride) =>
@@ -217,7 +271,8 @@ DateTime parseApiDate(Object? value) {
   var raw = value?.toString().trim() ?? '';
   if (raw.isEmpty) return DateTime.now();
   raw = raw.replaceFirst(' ', 'T');
-  final hasZone = raw.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(raw);
+  final hasZone =
+      raw.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(raw);
   if (!hasZone) raw = '${raw}Z';
   return DateTime.parse(raw).toLocal();
 }
@@ -273,6 +328,11 @@ class Booking {
     required this.destination,
     required this.departureAt,
     required this.driverName,
+    required this.rideId,
+    required this.targetUserId,
+    required this.liveShareToken,
+    required this.rideStatus,
+    required this.isDriverBooking,
   });
 
   final int id;
@@ -284,6 +344,11 @@ class Booking {
   final String destination;
   final DateTime departureAt;
   final String driverName;
+  final int rideId;
+  final int? targetUserId;
+  final String? liveShareToken;
+  final String rideStatus;
+  final bool isDriverBooking;
 
   factory Booking.fromJson(Map<String, dynamic> json) => Booking(
         id: int.tryParse('${json['id']}') ?? 0,
@@ -295,5 +360,11 @@ class Booking {
         destination: json['destination']?.toString() ?? '',
         departureAt: parseApiDate(json['departure_at']),
         driverName: json['driver_name']?.toString() ?? 'GoTogether driver',
+        rideId: int.tryParse('${json['ride_id']}') ?? 0,
+        targetUserId: int.tryParse(
+            '${json['is_driver_booking'] == true ? json['passenger_id'] : json['driver_id']}'),
+        liveShareToken: json['live_share_token']?.toString(),
+        rideStatus: json['ride_status']?.toString() ?? '',
+        isDriverBooking: json['is_driver_booking'] == true,
       );
 }

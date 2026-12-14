@@ -12,7 +12,7 @@
 - **Database:** MySQL 8.4 (`MySQL84` service running on `127.0.0.1:3306`, schema `rideshare` via `mysql2/promise` in `backend/src/config/database.js`).
 - **Authentication:** Custom JWT (`jsonwebtoken`) + `bcryptjs` password hashing (`backend/src/middleware/auth.js`).
 - **Web Frontend:** Vanilla HTML5 / CSS3 / ES6 JS SPA (`web/index.html`, `web/style.css`, `web/app.js`) with CSS custom properties (`--teal`, `--teal-deep`, `--mint`, `--amber`, `--coral`, `--paper`, etc.).
-- **Mobile Frontend:** Flutter / Dart starter (`mobile/pubspec.yaml`, `mobile/lib/main.dart`, `mobile/lib/api.dart`, `mobile/lib/screens.dart`) using `http` and `shared_preferences`.
+- **Mobile Frontend:** Flutter / Dart GoTogether app (`mobile/pubspec.yaml`, `mobile/lib/main.dart`, `mobile/lib/api.dart`, `mobile/lib/screens.dart`) using `http` and `shared_preferences`, with Android and Flutter Web runners.
 
 ### Currently Implemented Features
 1. **Database (`database/schema.sql`):**
@@ -29,7 +29,7 @@
    - `POST /api/bookings` (transactional `FOR UPDATE` seat decrement), `GET /api/bookings/my`, `POST /api/bookings/:id/cancel`
    - `GET /api/admin/overview`, `GET /api/admin/drivers`, `POST /api/admin/drivers/:id/verify`, `GET /api/admin/rides`, `GET /api/admin/bookings`, `POST /api/admin/users/:id/suspend`
 3. **Web & Mobile Clients:**
-   - Basic Auth (email/password), Home search form, Popular routes, Search results list, Ride details + Cash/Direct booking, Booking confirmation, My Trips (`all|upcoming|past` + cancel), Profile & Driver verification form, Admin dashboard (web only).
+   - Responsive GoTogether website and Flutter app with account access, ride search and publishing, trip details and booking, profiles, driver verification, trip history, post-trip reviews, safety reports, and live trip tracking. The web console also includes driver and ID review, report moderation, promotions, and platform metrics.
 
 ---
 
@@ -50,32 +50,33 @@
 
 ## 3. Phased Execution Roadmap
 
-- [ ] **Milestone 1: Core Schema, Modular Architecture, Auth & Trust Profiles**
+- [x] **Milestone 1: Core Schema, Modular Architecture, Auth & Trust Profiles**
   - Expand `database/schema.sql` + automated idempotent migration script (`backend/src/db/migrate.js`) covering all new entities (user profiles, verifications, vehicles, ride stopovers, ride segments, bookings segments/PIN/escrow, messages, Q&A, payments/wallet/promos, reviews, ride alerts, live tracking, reports).
   - Refactor `backend/src/` into modular layers: `config/`, `db/`, `middleware/`, `adapters/` (`geoAdapter`, `smsAdapter`, `oauthAdapter`, `paymentAdapter`), `services/` (`authService`, `profileService`, `pricingService`, `routeMatchingService`, `bookingService`, `messagingService`, `paymentService`, `reviewService`, `notificationService`), `routes/`.
   - Implement Email/Password, Phone OTP login/signup, OAuth sandbox/adapter, Public Member Profiles, Experience Level computation, Govt ID & License upload/verification, Travel Preferences (`Bla`/`BlaBla`/`BlaBlaBla` + Music/Smoking/Pets), and Vehicle Garage CRUD.
-- [ ] **Milestone 2: Geospatial Engine, Publish Ride & Cost-Sharing Pricing**
+- [x] **Milestone 2: Geospatial Engine, Publish Ride & Cost-Sharing Pricing**
   - Build `geoAdapter` (OpenStreetMap Nominatim + OSRM routing with resilient local Indian/global intercity coordinates & route fallback).
   - Build `pricingService` (cost-sharing distance formula, fuel/toll estimates, min/max price caps, proportional segment pricing).
   - Implement Publish Ride API & interactive Leaflet UI: Origin/Destination autocomplete, multi-route alternative selection on map, Stopovers/Waypoints builder, Return Ride one-click publishing, Max 2 in back, Luggage size, Ladies-only, Instant vs Manual booking mode.
-- [ ] **Milestone 3: Search, Stopover Route Matching, Filters & Ride Alerts**
+- [x] **Milestone 3: Search, Stopover Route Matching, Filters & Ride Alerts**
   - Build `routeMatchingService` to match direct and intermediate stopover pairs `(stop_i -> stop_j)` with Haversine walking proximity calculations.
   - Implement sorting (5 modes) and filtering (time slots, verified, instant, max 2, smoking, pets, ladies-only).
   - Implement Ride Alerts CRUD + automatic matching notifications when new rides are published.
   - Upgrade Web Search UI with rich BlaBlaCar ride cards, proximity badges, filter sidebar, and Ride Alert subscription button.
-- [ ] **Milestone 4: Ride Details, Segment-Aware Atomic Booking & Cancellation**
+- [x] **Milestone 4: Ride Details, Segment-Aware Atomic Booking & Cancellation**
   - Build `bookingService` with MySQL `FOR UPDATE` transactional segment-level capacity checks (`ride_segment_inventory` or dynamic overlap check over ordered stops).
   - Support Instant confirmation vs Manual Approval requests with countdown expiration (`pending_approval` -> `accepted`/`declined`/`expired`).
   - Implement Co-passenger preview, Ride Start 4-digit PIN generation, and time-tiered cancellation/refund calculation + driver reliability score tracking.
-- [ ] **Milestone 5: Real-Time Messaging, Pre-Booking Q&A & Notifications**
+- [x] **Milestone 5: Real-Time Messaging, Pre-Booking Q&A & Notifications**
   - Add SSE (`GET /api/events/stream`) real-time event bus + `notificationService` for instant delivery of messages, booking updates, and ride alerts.
   - Implement Pre-Booking Q&A with regex contact masking (phones, emails, URLs) to prevent off-platform bypass.
   - Implement Post-Booking Private/Group Trip Chat with quick-action presets and live location pin sharing.
-- [ ] **Milestone 6: Checkout, Payments, Escrow & Driver Payouts**
+- [x] **Milestone 6: Checkout, Payments, Escrow & Driver Payouts**
   - Build `paymentService` & `paymentAdapter` (Card/UPI/Wallet sandbox + promo code validator).
   - Implement Checkout breakdown (seat subtotal + platform fee - promo discount = total), Escrow hold on booking, Escrow release via 4-digit Ride Start PIN verification or trip completion, Driver Wallet balance, Payout withdrawal requests, and downloadable/viewable Receipts & Payout Statements.
-- [ ] **Milestone 7: Two-Way Blind Ratings, Live Trip Sharing, Safety & Admin Moderation**
+- [x] **Milestone 7: Two-Way Blind Ratings, Live Trip Sharing, Safety & Admin Moderation**
   - Build `reviewService` with two-way blind reveal logic (revealed when both submit OR 14 days post-completion) + driving skill ratings + dynamic user rating & experience level recalculation.
   - Implement Live Trip Sharing public read-only route (`/track/:token` & API) and Report User/Ride workflow.
   - Upgrade Admin Moderation Dashboard (ID/License verification queue, Driver verification, Reports/Disputes resolution, Promo code manager, Platform metrics) and sync Flutter client models/endpoints (`mobile/`).
   - Run comprehensive end-to-end automated API & DB verification tests + manual UI walk-through across all user flows.
+  - Verification completed: all 8 backend integration suites pass; Flutter analysis passes and the Flutter Web build succeeds; frontend/backend syntax checks pass; manual walkthrough covered passenger review/report, public live tracking, and ID/report/promo moderation flows. Android runner files are generated; a local Android SDK is needed to build or launch the Android target.

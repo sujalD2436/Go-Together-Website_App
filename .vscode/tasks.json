@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "GoTogether: API",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "GoTogether: Website",
+      "type": "shell",
+      "command": "py -m http.server 8080 --bind 127.0.0.1",
+      "options": { "cwd": "${workspaceFolder}/web" },
+      "problemMatcher": []
+    },
+    {
+      "label": "GoTogether: Seed web demo rides",
+      "type": "shell",
+      "command": "npm run seed:demo",
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "GoTogether: Flutter dependencies",
+      "type": "shell",
+      "command": "flutter pub get",
+      "options": { "cwd": "${workspaceFolder}/mobile" },
+      "problemMatcher": []
+    }
+  ]
+}

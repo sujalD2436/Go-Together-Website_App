@@ -80,7 +80,7 @@
     </section>
 
     <section class="screen" id="screen-search" aria-labelledby="resultsTitle">
-      <div class="page-heading"><p class="eyebrow">YOUR NEXT JOURNEY</p><h1 id="resultsTitle">Available rides</h1><p class="muted" id="resultsSummary">Search a route or browse all upcoming shared journeys.</p></div>
+      <div class="page-heading"><p class="eyebrow">YOUR NEXT JOURNEY</p><h1 id="resultsTitle">Available rides</h1><p class="muted" id="resultsSummary">Search a route or browse all upcoming shared journeys.</p><button class="button button-outline button-small" id="editSearch" type="button">Edit search</button></div>
       <div class="search-edit-bar">
         <form id="quickSearchForm" class="quick-search-form">
           <label class="ac-wrap"><small>FROM</small><input name="origin" data-ac="origin" placeholder="Leaving from" autocomplete="off"></label>
@@ -205,7 +205,35 @@
     <section class="screen" id="screen-offer" aria-labelledby="offerTitle">
       <button class="back-link" data-screen="profile">← <span>Back to profile</span></button>
       <div class="page-heading"><p class="eyebrow">SHARE YOUR JOURNEY</p><h1 id="offerTitle">Publish a ride</h1><p class="muted">Set your route, stopovers, comfort options, and fair cost-sharing price.</p></div>
-      <div id="offerContent"></div>
+      <div id="offerContent" class="publish-layout">
+        <section class="panel-card" id="driverProfileCard">
+          <p class="eyebrow">DRIVER VERIFICATION</p><h2>Your driver profile</h2>
+          <p class="muted">A verified driver profile is required before publishing a ride.</p>
+          <div class="profile-stat-row"><span id="verificationBadge" class="status-pill">Not submitted</span></div>
+          <form id="driverForm" class="stack-form">
+            <label class="form-field">Phone number<input name="phone" type="tel" required></label>
+            <label class="form-field">Driving licence number<input name="licenseNumber" required></label>
+            <div class="form-columns"><label class="form-field">Vehicle make<input name="vehicleMake" required></label><label class="form-field">Vehicle model<input name="vehicleModel" required></label></div>
+            <label class="form-field">Vehicle registration<input name="vehiclePlate" required></label>
+            <label class="form-field">Notes for the reviewer<textarea name="documentNotes" rows="2"></textarea></label>
+            <button class="button button-outline" type="submit">Submit driver profile</button>
+          </form>
+        </section>
+        <section class="panel-card">
+          <p class="eyebrow">PUBLISH A RIDE</p><h2>Share your route</h2><p class="muted" id="publishHelp">You can publish rides after your driver profile is verified.</p>
+          <form id="rideForm" class="stack-form">
+            <div class="form-columns"><label class="form-field">From<input name="origin" required placeholder="Leaving from"></label><label class="form-field">To<input name="destination" required placeholder="Going to"></label></div>
+            <label class="form-field">Departure date and time<input name="departureAt" type="datetime-local" required></label>
+            <div class="form-columns"><label class="form-field">Seats<select name="seatsTotal"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select></label><label class="form-field">Price per seat (₹)<input name="pricePerSeat" type="number" min="0" step="1" required></label></div>
+            <label class="form-field">Booking mode<select name="bookingMode"><option value="instant">Instant booking</option><option value="manual">Manual approval</option></select></label>
+            <label class="form-field">Luggage size<select name="luggageSize"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
+            <label class="check-row"><input type="checkbox" name="max2InBack" value="true"> Max 2 in the back</label>
+            <label class="check-row"><input type="checkbox" name="ladiesOnly" value="true"> Ladies-only ride</label>
+            <label class="form-field">Notes for passengers<textarea name="notes" rows="3"></textarea></label>
+            <button class="button button-primary button-wide" type="submit" disabled>Publish ride</button>
+          </form>
+        </section>
+      </div>
     </section>
 
     <section class="screen" id="screen-track" aria-labelledby="trackTitle">
@@ -234,6 +262,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=20261214"></script>
 </body>
 </html>
