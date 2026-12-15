@@ -1,7 +1,7 @@
 # GoTogether — BlaBlaCar 1:1 Functional Clone Blueprint
 
 > **Audit Date:** 2026-12-13  
-> **Workspace:** `c:\Users\samir\Desktop\Go_Together_Project`
+> **Workspace:** `c:\Users\samir\Desktop\Go-Together-Website_App`
 
 ---
 

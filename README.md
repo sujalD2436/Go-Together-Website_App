@@ -75,20 +75,20 @@ Install dependencies once:
 
 ```powershell
 cd mobile
-flutter pub get
+..\flutter\bin\flutter.bat pub get
 ```
 
 For a Chrome app preview, keep the API running and use:
 
 ```powershell
-flutter run -d chrome --web-port 8081 --dart-define=API_BASE_URL=http://localhost:4000/api
+..\flutter\bin\flutter.bat run -d chrome --web-port 8081 --dart-define=API_BASE_URL=http://localhost:4000/api
 ```
 
 For an Android emulator, start an emulator in Android Studio's Device Manager, then run:
 
 ```powershell
-flutter devices
-flutter run -d <device-id> --dart-define=API_BASE_URL=http://10.0.2.2:4000/api
+..\flutter\bin\flutter.bat devices
+..\flutter\bin\flutter.bat run -d <device-id> --dart-define=API_BASE_URL=http://10.0.2.2:4000/api
 ```
 
 `10.0.2.2` is the Android emulator's address for the development computer. For a physical Android phone, use the computer's LAN IP instead, for example `--dart-define=API_BASE_URL=http://192.168.1.20:4000/api`; both devices must be on the same network and the firewall must allow port 4000. Local Android debug builds allow HTTP for development. Use HTTPS for a deployed API.
@@ -125,7 +125,7 @@ If Android Studio is installed somewhere else, use its `jbr` folder instead. In 
 cd backend
 npm test -- --test-concurrency=1
 cd ../mobile
-flutter analyze
+..\flutter\bin\flutter.bat analyze
 ```
 
 Before deployment, configure HTTPS, production secrets, backups, monitoring, privacy/legal pages, and local transport and insurance requirements. Payment integrations in this project use sandbox/direct-payment flows.

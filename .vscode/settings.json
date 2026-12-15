@@ -11,8 +11,12 @@
   "java.import.exclusions": [
     "flutter/**"
   ],
+  "dart.flutterSdkPath": "C:/Users/samir/Desktop/Go-Together-Website_App/flutter",
   "dart.analysisExcludedFolders": [
-    "C:/Users/samir/Desktop/Go_Together_Project/flutter"
+    "C:/Users/samir/Desktop/Go-Together-Website_App/flutter"
   ],
+  "terminal.integrated.env.windows": {
+    "PATH": "${workspaceFolder}\\flutter\\bin;${env:PATH}"
+  },
   "java.configuration.updateBuildConfiguration": "interactive"
 }

@@ -24,8 +24,9 @@
     },
     {
       "label": "GoTogether: Flutter dependencies",
-      "type": "shell",
-      "command": "flutter pub get",
+      "type": "process",
+      "command": "${workspaceFolder}/flutter/bin/flutter.bat",
+      "args": ["pub", "get"],
       "options": { "cwd": "${workspaceFolder}/mobile" },
       "problemMatcher": []
     }
