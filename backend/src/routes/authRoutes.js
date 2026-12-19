@@ -2,8 +2,14 @@ const express = require('express');
 const { auth } = require('../middleware/auth');
 const { asyncRoute } = require('../utils/helpers');
 const authService = require('../services/authService');
+const { getOAuthConfig } = require('../adapters/oauthAdapter');
 
 const router = express.Router();
+
+router.get('/config', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(getOAuthConfig());
+});
 
 router.post('/register', asyncRoute(async (req, res) => {
   const result = await authService.registerEmail(req.body || {});

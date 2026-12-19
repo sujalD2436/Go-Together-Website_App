@@ -34,7 +34,11 @@
   background: #fff; text-align: left; display: grid; gap: 2px; font-size: 12px;
 }
 .ac-item:hover { background: var(--mint-light); }
+.ac-item:focus-visible,.ac-map-action:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--teal); outline-offset: -2px; }
 .ac-item small { color: var(--muted); font-size: 10px; }
+.ac-message { margin: 0; padding: 10px 12px 6px; color: var(--muted); font-size: 11px; }
+.ac-map-action { width: 100%; padding: 10px 12px; border: 0; border-top: 1px solid var(--line); background: #f7faf7; color: var(--teal-deep); text-align: left; font-size: 11px; font-weight: 750; }
+.ac-map-action:hover { background: var(--mint-light); }
 
 /* Search Grid + Filter Sidebar */
 .search-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 22px; align-items: start; margin-top: 18px; }
@@ -89,13 +93,20 @@
 
 /* Auth Extras (OTP & OAuth) */
 .oauth-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 14px; }
+.oauth-provider-slot { min-width: 0; width: 100%; }
+.oauth-provider-slot > .oauth-btn { width: 100%; }
+#googleSignInControl { min-height: 40px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .oauth-btn {
   min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: #fff;
   font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 7px;
 }
 .oauth-btn:hover { background: var(--mint-light); }
+.oauth-btn:disabled { opacity: .65; cursor: wait; }
 .divider-or { display: flex; align-items: center; gap: 10px; margin: 12px 0; color: var(--muted); font-size: 10px; font-weight: 700; }
 .divider-or::before, .divider-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.map-picker-map { width: 100%; height: min(52vh, 400px); min-height: 260px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #e9f2eb; }
+.map-picker-status { min-height: 20px; margin: 10px 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.map-picker-actions { display: flex; justify-content: flex-end; }
 
 /* Profile & Garage & Wallet */
 .profile-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }

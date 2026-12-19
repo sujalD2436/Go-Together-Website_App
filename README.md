@@ -25,6 +25,12 @@ GoTogether is an original, GoTogether-branded intercity carpooling product with 
 
 To show it to HR on a call, share the browser window showing `localhost:8080`. That address is local to your computer, so HR cannot open it from another computer unless the project is hosted. The local API and website bind to your computer only. The web preview does not require Flutter or an Android emulator.
 
+### Location search and sign-in providers
+
+- Leaving-from and going-to fields offer place suggestions as you type. **Choose on map** opens a clickable Leaflet map with reverse address lookup. The local demo uses Photon search and OpenStreetMap map tiles without an API key. Public endpoints are fair-use services without an availability guarantee; use a hosted or self-hosted geocoder and tile provider before launching a public production service.
+- Phone OTP works in local development. With no Twilio credentials, the API returns a development-only code that the page fills in automatically; it is not an SMS. Real SMS delivery needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` in `backend/.env`.
+- Google and Apple buttons provide an explicitly labelled local demo sign-in when provider credentials are absent. For real Google sign-in, set `GOOGLE_OAUTH_CLIENT_ID` to a Web OAuth client ID. For real Apple sign-in, set `APPLE_OAUTH_CLIENT_ID` to a configured Services ID and register the site domain and return URL in Apple Developer. Keep local demo sign-in out of production by setting `OAUTH_SANDBOX_ENABLED=false` and `NODE_ENV=production`.
+
 ## Run from VS Code
 
 1. Open this project folder in VS Code. Install the **Flutter** and **Dart** extensions only if you also plan to run the mobile app.
@@ -35,7 +41,7 @@ To show it to HR on a call, share the browser window showing `localhost:8080`. T
    if (-not (Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
    ```
 
-   Set `DB_PASSWORD` to your local MySQL password and replace `JWT_SECRET` with a random value of at least 32 characters. Keep `WEB_ORIGIN` set to `http://localhost:8080,http://localhost:8081` for local website and Flutter Web use.
+   Set `DB_PASSWORD` to your local MySQL password and replace `JWT_SECRET` with a random value of at least 32 characters. Keep `WEB_ORIGIN` set to `http://localhost:8080,http://localhost:8081,http://127.0.0.1:8080,http://127.0.0.1:8081` for local website and Flutter Web use.
 
    Install the backend packages once from the VS Code terminal:
 

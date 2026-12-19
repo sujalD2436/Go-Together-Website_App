@@ -18,5 +18,6 @@
   "terminal.integrated.env.windows": {
     "PATH": "${workspaceFolder}\\flutter\\bin;${env:PATH}"
   },
-  "java.configuration.updateBuildConfiguration": "interactive"
+  "java.configuration.updateBuildConfiguration": "interactive",
+  "java.compile.nullAnalysis.mode": "automatic"
 }

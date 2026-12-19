@@ -80,17 +80,64 @@ function deterministicFallbackCoords(name) {
   return { name: String(name).trim(), address: String(name).trim(), lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)), source: 'synthetic' };
 }
 
+const photonCache = new Map();
+const PHOTON_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+function cachePhoton(key, value) {
+  photonCache.set(key, { value, expiresAt: Date.now() + PHOTON_CACHE_TTL_MS });
+  if (photonCache.size > 500) {
+    for (const [cacheKey, item] of photonCache) {
+      if (item.expiresAt <= Date.now() || photonCache.size > 450) photonCache.delete(cacheKey);
+      if (photonCache.size <= 450) break;
+    }
+  }
+}
+
+function photonPlace(feature) {
+  const properties = feature?.properties || {};
+  const [lng, lat] = feature?.geometry?.coordinates || [];
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return null;
+  const locality = properties.name || properties.city || properties.town || properties.village || properties.suburb || 'Selected place';
+  const address = [
+    properties.name,
+    properties.street,
+    properties.district,
+    properties.city || properties.town || properties.village,
+    properties.state,
+    properties.country,
+  ].filter((part, index, parts) => part && parts.indexOf(part) === index).join(', ');
+  return {
+    name: String(locality).slice(0, 120),
+    address: String(address || locality).slice(0, 220),
+    lat: Number(Number(lat).toFixed(6)),
+    lng: Number(Number(lng).toFixed(6)),
+    source: 'photon',
+  };
+}
+
+async function photonRequest(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    return await fetch(url, {
+      headers: { 'User-Agent': 'GoTogether/1.0 (local carpooling website)' },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Autocomplete / geocode search using local directory + Nominatim OpenStreetMap fallback.
+ * Search-as-you-type through Photon (OpenStreetMap data), backed by the local
+ * directory so common demo cities keep working when the network is unavailable.
  */
 async function geocodeSearch(query, limit = 6) {
   const q = String(query || '').trim();
   if (!q) return [];
   const lower = q.toLowerCase();
 
-  const localMatches = KNOWN_PLACES.filter(
-    (p) => p.name.toLowerCase().includes(lower) || p.address.toLowerCase().includes(lower)
-  )
+  const localMatches = KNOWN_PLACES.filter((p) => p.name.toLowerCase().includes(lower))
     .slice(0, limit)
     .map((p) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, source: 'local' }));
 
@@ -98,24 +145,19 @@ async function geocodeSearch(query, limit = 6) {
     return localMatches;
   }
 
+  const cacheKey = `search:${lower}:${limit}`;
+  const cached = photonCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return [...localMatches, ...cached.value.filter((place) => !localMatches.some((local) => local.name.toLowerCase() === place.name.toLowerCase()))].slice(0, limit);
+  }
+
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2200);
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=${limit}&q=${encodeURIComponent(q)}`;
-    const resp = await fetch(url, {
-      headers: { 'User-Agent': 'GoTogetherCarpool/1.0' },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    const url = `https://photon.komoot.io/api/?limit=${limit}&lang=en&q=${encodeURIComponent(q)}`;
+    const resp = await photonRequest(url);
     if (resp.ok) {
-      const items = await resp.json();
-      const remote = items.map((item) => ({
-        name: String(item.display_name || q).split(',')[0].trim(),
-        address: String(item.display_name || q).slice(0, 220),
-        lat: Number(Number(item.lat).toFixed(6)),
-        lng: Number(Number(item.lon).toFixed(6)),
-        source: 'nominatim',
-      }));
+      const data = await resp.json();
+      const remote = (data.features || []).map(photonPlace).filter(Boolean);
+      cachePhoton(cacheKey, remote);
       const merged = [...localMatches];
       for (const r of remote) {
         if (!merged.some((m) => m.name.toLowerCase() === r.name.toLowerCase())) {
@@ -129,6 +171,29 @@ async function geocodeSearch(query, limit = 6) {
   }
 
   return localMatches;
+}
+
+async function reverseGeocode(latValue, lngValue) {
+  const lat = Number(latValue);
+  const lng = Number(lngValue);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    const err = new Error('A valid map coordinate is required.');
+    err.status = 400;
+    throw err;
+  }
+
+  const cacheKey = `reverse:${lat.toFixed(5)}:${lng.toFixed(5)}`;
+  const cached = photonCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  const url = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&limit=1&lang=en`;
+  const response = await photonRequest(url);
+  if (!response.ok) throw new Error('The map provider could not find an address for this point.');
+  const data = await response.json();
+  const place = photonPlace((data.features || [])[0]);
+  if (!place) throw new Error('No address was found for that map point. Try another nearby spot.');
+  cachePhoton(cacheKey, place);
+  return place;
 }
 
 async function resolvePlace(place) {
@@ -280,6 +345,7 @@ module.exports = {
   KNOWN_PLACES,
   haversineKm,
   geocodeSearch,
+  reverseGeocode,
   resolvePlace,
   getRouteAlternatives,
 };

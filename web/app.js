@@ -17,6 +17,8 @@ let tripFilter = 'all';
 let toastTimer;
 let driverVerified = false;
 let trackRefreshTimer = null;
+let oauthConfig = { googleClientId: '', appleClientId: '', sandboxEnabled: false };
+let oauthConfigLoaded = false;
 
 function fmtDate(value, options = {}) {
   const date = new Date(value);
@@ -93,7 +95,16 @@ function syncSearchForms(source) {
   const target = source.id === 'searchForm' ? $('quickSearchForm') : $('searchForm');
   const data = new FormData(source);
   ['origin','destination','date','seats'].forEach(key => {
-    if (target.elements[key]) target.elements[key].value = data.get(key) || (key === 'seats' ? '1' : '');
+    if (target.elements[key]) {
+      target.elements[key].value = data.get(key) || (key === 'seats' ? '1' : '');
+      if (source.elements[key]?.dataset.lat && source.elements[key]?.dataset.lng) {
+        target.elements[key].dataset.lat = source.elements[key].dataset.lat;
+        target.elements[key].dataset.lng = source.elements[key].dataset.lng;
+      } else {
+        delete target.elements[key].dataset.lat;
+        delete target.elements[key].dataset.lng;
+      }
+    }
   });
 }
 
@@ -101,6 +112,14 @@ function formQuery(form) {
   const data = new FormData(form);
   const query = new URLSearchParams();
   ['origin','destination','date','seats'].forEach(key => { if (data.get(key)) query.set(key, data.get(key)); });
+  const coordinateParams = { origin: ['originLat', 'originLng'], destination: ['destLat', 'destLng'] };
+  Object.entries(coordinateParams).forEach(([fieldName, [latParam, lngParam]]) => {
+    const field = form.elements[fieldName];
+    if (field?.dataset.lat && field?.dataset.lng) {
+      query.set(latParam, field.dataset.lat);
+      query.set(lngParam, field.dataset.lng);
+    }
+  });
   return {data, query};
 }
 
@@ -348,27 +367,99 @@ function logout() {
 function setAuthMode(mode) {
   authMode = mode;
   const register = mode === 'register';
-  $('loginTab').classList.toggle('active', !register);
+  const otp = mode === 'otp';
+  if (!otp) {
+    $('otpCodeWrap').classList.add('hidden');
+    $('otpCodeInput').value = '';
+    $('authForm').elements.otpCode.required = false;
+  }
+  $('loginTab').classList.toggle('active', mode === 'login');
   $('registerTab').classList.toggle('active', register);
+  $('otpTab').classList.toggle('active', otp);
+  $('loginTab').setAttribute('aria-selected', String(mode === 'login'));
+  $('registerTab').setAttribute('aria-selected', String(register));
+  $('otpTab').setAttribute('aria-selected', String(otp));
   $('nameWrap').classList.toggle('hidden', !register);
   $('roleWrap').classList.toggle('hidden', !register);
-  $('authTitle').textContent = register ? 'Let’s get going.' : 'Good to see you.';
-  $('authHint').textContent = register ? 'Create an account and find your next shared journey.' : 'Log in and pick up where your journey left off.';
-  $('authSubmit').innerHTML = `${register ? 'Create my account' : 'Log in'} <span>→</span>`;
+  $('emailWrap').classList.toggle('hidden', otp);
+  $('passwordWrap').classList.toggle('hidden', otp);
+  $('otpWrap').classList.toggle('hidden', !otp);
+  $('authForm').elements.email.required = !otp;
+  $('authForm').elements.password.required = !otp;
+  $('authForm').elements.email.disabled = otp;
+  $('authForm').elements.password.disabled = otp;
+  $('authForm').elements.name.required = register;
+  $('authForm').elements.name.disabled = !register;
+  $('authForm').elements.role.disabled = !register;
+  $('authForm').elements.phone.required = otp;
+  $('authForm').elements.phone.disabled = !otp;
+  $('authForm').elements.otpCode.disabled = !otp;
+  $('authForm').elements.otpName.disabled = !otp;
+  $('authForm').elements.otpCode.required = otp && !$('otpCodeWrap').classList.contains('hidden');
   $('authForm').elements.password.autocomplete = register ? 'new-password' : 'current-password';
+  $('authTitle').textContent = register ? 'Let’s get going.' : otp ? 'Quick phone sign-in.' : 'Good to see you.';
+  $('authHint').textContent = register
+    ? 'Create an account and find your next shared journey.'
+    : otp ? 'Enter your mobile number and verify the 6-digit code.' : 'Log in and pick up where your journey left off.';
+  $('authSubmit').innerHTML = `${register ? 'Create my account' : otp ? 'Verify OTP & continue' : 'Log in'} <span>→</span>`;
+}
+
+async function requestPhoneOtp() {
+  const phone = $('otpPhone').value.trim();
+  if (!phone) {
+    notify('Enter your phone number first, including its country code.', 'error');
+    $('otpPhone').focus();
+    return;
+  }
+  const button = $('requestOtpBtn');
+  button.disabled = true;
+  button.textContent = 'Requesting code…';
+  try {
+    const result = await api('/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: phone, channel: 'phone', purpose: 'login' }),
+    });
+    $('otpCodeWrap').classList.remove('hidden');
+    $('authForm').elements.otpCode.required = true;
+    if (result.devOtp) {
+      $('otpCodeInput').value = result.devOtp;
+      notify(`Development OTP: ${result.devOtp}. It was not sent as an SMS.`, 'success');
+    } else {
+      $('otpCodeInput').value = '';
+      notify(result.message || 'The verification code was sent to your phone.', 'success');
+    }
+    $('otpCodeInput').focus();
+  } catch (error) {
+    notify(error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Send 6-digit OTP';
+  }
 }
 
 async function submitAuth(event) {
   event.preventDefault();
+  if (authMode === 'otp' && $('otpCodeWrap').classList.contains('hidden')) {
+    notify('Request a verification code before continuing.', 'error');
+    return;
+  }
   const form = event.currentTarget;
   const values = Object.fromEntries(new FormData(form));
-  const body = {email:values.email, password:values.password};
-  if (authMode === 'register') { body.name = values.name; body.role = values.role; }
   const button = $('authSubmit');
   button.disabled = true;
-  button.textContent = authMode === 'register' ? 'Creating your account…' : 'Logging you in…';
+  button.textContent = authMode === 'register' ? 'Creating your account…' : authMode === 'otp' ? 'Verifying your number…' : 'Logging you in…';
   try {
-    const result = await api(`/auth/${authMode === 'login' ? 'login' : 'register'}`, {method:'POST', body:JSON.stringify(body)});
+    let result;
+    if (authMode === 'otp') {
+      result = await api('/auth/otp/login', {
+        method: 'POST',
+        body: JSON.stringify({ phone: values.phone, code: values.otpCode, name: values.otpName }),
+      });
+    } else {
+      const body = {email:values.email, password:values.password};
+      if (authMode === 'register') { body.name = values.name; body.role = values.role; }
+      result = await api(`/auth/${authMode === 'login' ? 'login' : 'register'}`, {method:'POST', body:JSON.stringify(body)});
+    }
     token = result.token;
     user = result.user;
     localStorage.setItem('gt_token', token);
@@ -382,8 +473,146 @@ async function submitAuth(event) {
     notify(error.message, 'error');
   } finally {
     button.disabled = false;
-    $('authSubmit').innerHTML = `${authMode === 'register' ? 'Create my account' : 'Log in'} <span>→</span>`;
+    $('authSubmit').innerHTML = `${authMode === 'register' ? 'Create my account' : authMode === 'otp' ? 'Verify OTP & continue' : 'Log in'} <span>→</span>`;
   }
+}
+
+function loadProviderScript(src, isReady) {
+  if (isReady()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-provider-src="${src}"]`);
+    if (existing) {
+      existing.addEventListener('load', resolve, { once: true });
+      existing.addEventListener('error', reject, { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.dataset.providerSrc = src;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('The sign-in provider script could not be loaded.'));
+    document.head.appendChild(script);
+  });
+}
+
+async function completeOAuth(provider, payload) {
+  const result = await api('/auth/oauth', {
+    method: 'POST',
+    body: JSON.stringify({ provider, ...payload }),
+  });
+  token = result.token;
+  user = result.user;
+  localStorage.setItem('gt_token', token);
+  localStorage.setItem('gt_user', JSON.stringify(user));
+  closeModal();
+  setAccount();
+  showScreen('home');
+  notify(result.sandbox ? `${provider === 'google' ? 'Google' : 'Apple'} demo sign-in complete.` : `Signed in with ${provider === 'google' ? 'Google' : 'Apple'}.`, 'success');
+}
+
+function openOAuthDemo(provider) {
+  const label = provider === 'google' ? 'Google' : 'Apple';
+  const safeProvider = esc(provider);
+  showModal(`Continue with ${label} · local demo`, `<p class="muted">Provider credentials are not configured, so this uses a local demo identity. No ${label} account is contacted or verified.</p><form id="oauthDemoForm" class="stack-form" data-provider="${safeProvider}"><label class="form-field">Demo name<input name="name" required maxlength="120" value="${label} Demo Member" autocomplete="name"></label><label class="form-field">Demo email<input name="email" type="email" required value="demo.${safeProvider}@gotogether.local" autocomplete="email"></label><button class="button button-primary button-wide" type="submit">Continue in demo mode <span>→</span></button></form>`);
+  $('oauthDemoForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      await completeOAuth(form.dataset.provider, { email: values.email, name: values.name });
+    } catch (error) {
+      notify(error.message, 'error');
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  });
+}
+
+async function configureOAuthButtons() {
+  try {
+    oauthConfig = await api('/auth/config');
+    oauthConfigLoaded = true;
+  } catch {
+    // The local demo flow remains available; the API reports any connection issue on submit.
+  }
+
+  if (oauthConfig.googleClientId) {
+    try {
+      await loadProviderScript('https://accounts.google.com/gsi/client', () => Boolean(window.google?.accounts?.id));
+      window.google.accounts.id.initialize({
+        client_id: oauthConfig.googleClientId,
+        callback: (response) => {
+          if (!response?.credential) { notify('Google did not return an identity token.', 'error'); return; }
+          completeOAuth('google', { idToken: response.credential }).catch((error) => notify(error.message, 'error'));
+        },
+      });
+      const slot = $('googleOAuthSlot');
+      slot.innerHTML = '<div id="googleSignInControl"></div>';
+      window.google.accounts.id.renderButton($('googleSignInControl'), {
+        theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', width: Math.min(360, Math.max(190, slot.clientWidth)),
+      });
+    } catch {
+      notify('Google sign-in could not load. Check the client ID and your internet connection.', 'error');
+    }
+  }
+
+  if (oauthConfig.appleClientId) {
+    try {
+      await loadProviderScript('https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js', () => Boolean(window.AppleID?.auth));
+      window.AppleID.auth.init({
+        clientId: oauthConfig.appleClientId,
+        scope: 'name email',
+        redirectURI: window.location.origin,
+        usePopup: true,
+      });
+    } catch {
+      notify('Apple sign-in could not load. Check the Services ID and registered website domain.', 'error');
+    }
+  }
+}
+
+async function handleOAuthClick(provider) {
+  if (!oauthConfigLoaded) {
+    try {
+      oauthConfig = await api('/auth/config');
+      oauthConfigLoaded = true;
+    } catch (error) {
+      notify(error.message, 'error');
+      return;
+    }
+  }
+  if (provider === 'google' && oauthConfig.googleClientId) {
+    notify('Use the Google sign-in button above to continue.');
+    return;
+  }
+  if (provider === 'apple' && oauthConfig.appleClientId) {
+    if (!window.AppleID?.auth) {
+      notify('Apple sign-in is still loading. Please try again in a moment.', 'error');
+      return;
+    }
+    try {
+      const response = await window.AppleID.auth.signIn();
+      const firstName = response.user?.name?.firstName || '';
+      const lastName = response.user?.name?.lastName || '';
+      await completeOAuth('apple', {
+        idToken: response.authorization?.id_token,
+        email: response.user?.email,
+        name: [firstName, lastName].filter(Boolean).join(' '),
+      });
+    } catch (error) {
+      if (error?.error === 'popup_closed_by_user') return;
+      notify(error.message || 'Apple sign-in could not be completed.', 'error');
+    }
+    return;
+  }
+  if (!oauthConfig.sandboxEnabled) {
+    notify(`${provider === 'google' ? 'Google' : 'Apple'} sign-in has not been configured for this server.`, 'error');
+    return;
+  }
+  openOAuthDemo(provider);
 }
 
 function setDriverForm(profile) {
@@ -619,6 +848,12 @@ document.addEventListener('click', event => {
   if (destination) {
     $('searchForm').elements.origin.value = destination.dataset.from;
     $('searchForm').elements.destination.value = destination.dataset.to;
+    // Popular-route cards contain city names only, so discard any coordinates
+    // left behind by an earlier autocomplete or map selection.
+    ['origin', 'destination'].forEach((fieldName) => {
+      delete $('searchForm').elements[fieldName].dataset.lat;
+      delete $('searchForm').elements[fieldName].dataset.lng;
+    });
     syncSearchForms($('searchForm'));
     searchRides();
     return;
@@ -635,6 +870,17 @@ $('editSearch').addEventListener('click', () => { showScreen('home'); $('searchF
 $('authForm').addEventListener('submit', submitAuth);
 $('loginTab').addEventListener('click', () => setAuthMode('login'));
 $('registerTab').addEventListener('click', () => setAuthMode('register'));
+$('otpTab').addEventListener('click', () => setAuthMode('otp'));
+$('requestOtpBtn').addEventListener('click', requestPhoneOtp);
+$('otpPhone').addEventListener('input', () => {
+  $('otpCodeWrap').classList.add('hidden');
+  $('otpCodeInput').value = '';
+  $('authForm').elements.otpCode.required = false;
+});
+document.querySelector('.oauth-row').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-oauth]');
+  if (button) handleOAuthClick(button.dataset.oauth);
+});
 $('driverForm').addEventListener('submit', submitDriverProfile);
 $('rideForm').addEventListener('submit', submitRide);
 $('refreshTrips').addEventListener('click', loadTrips);
@@ -652,6 +898,7 @@ document.querySelectorAll('[data-trip-filter]').forEach(button => button.addEven
 }));
 
 setAuthMode('login');
+configureOAuthButtons();
 setAccount();
 setDateMinimums();
 validateSession();

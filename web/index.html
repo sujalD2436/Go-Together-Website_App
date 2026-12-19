@@ -173,8 +173,8 @@
           <button class="back-link" data-screen="home">← <span>Back to home</span></button>
           <p class="eyebrow">WELCOME TO GO TOGETHER</p><h1 id="authTitle">Good to see you.</h1><p class="muted" id="authHint">Sign in with Email, Phone OTP, or OAuth.</p>
           <div class="oauth-row">
-            <button type="button" class="oauth-btn" data-oauth="google">G Continue with Google</button>
-            <button type="button" class="oauth-btn" data-oauth="apple"> Continue with Apple</button>
+            <div id="googleOAuthSlot" class="oauth-provider-slot"><button type="button" class="oauth-btn" data-oauth="google">G Continue with Google</button></div>
+            <button type="button" class="oauth-btn" data-oauth="apple">Continue with Apple</button>
           </div>
           <div class="divider-or">OR</div>
           <div class="auth-tabs" role="tablist">
@@ -262,6 +262,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="js/main.js?v=20261214"></script>
+  <script type="module" src="js/main.js?v=20261215"></script>
 </body>
 </html>

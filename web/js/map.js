@@ -1,4 +1,4 @@
-import { api, esc } from './state.js';
+import { api, esc, openModal, closeModal } from './state.js';
 
 const mapInstances = new WeakMap();
 
@@ -35,7 +35,7 @@ export function renderRouteMap(container, { routes = [], selectedIndex = 0, stop
       const map = window.L.map(container, { zoomControl: true, scrollWheelZoom: false });
       mapInstances.set(container, map);
       window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
         maxZoom: 18,
       }).addTo(map);
 
@@ -125,63 +125,187 @@ export function renderRouteMap(container, { routes = [], selectedIndex = 0, stop
 }
 
 /**
- * Attach autocomplete dropdown to a text input backed by /api/geo/autocomplete.
+ * Attach an accessible place dropdown backed by /api/geo/autocomplete.
  */
 export function attachAutocomplete(input, onSelect) {
   if (!input || input.dataset.acBound) return;
   input.dataset.acBound = '1';
   const wrap = input.closest('.ac-wrap') || input.parentElement;
   wrap.classList.add('ac-wrap');
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
 
   let listEl = null;
   let timer = null;
+  let activeIndex = -1;
+  let requestVersion = 0;
+  let controller = null;
 
   const removeList = () => {
     if (listEl) {
       listEl.remove();
       listEl = null;
     }
+    activeIndex = -1;
+    input.setAttribute('aria-expanded', 'false');
   };
 
+  const acceptPlace = (place) => {
+    input.value = place.name;
+    input.dataset.lat = place.lat;
+    input.dataset.lng = place.lng;
+    removeList();
+    if (onSelect) onSelect(place);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  const renderList = (places, message = '') => {
+    removeList();
+    listEl = document.createElement('div');
+    listEl.className = 'ac-list';
+    listEl.setAttribute('role', 'listbox');
+    listEl.id = `place-options-${Math.random().toString(36).slice(2, 9)}`;
+    input.setAttribute('aria-controls', listEl.id);
+    const items = places.map((place, idx) =>
+      `<button type="button" class="ac-item" role="option" aria-selected="false" data-idx="${idx}"><b>${esc(place.name)}</b><small>${esc(place.address)}</small></button>`
+    ).join('');
+    listEl.innerHTML = `${message ? `<p class="ac-message">${esc(message)}</p>` : ''}${items}<button type="button" class="ac-map-action">⌖ Choose on map</button>`;
+    listEl.addEventListener('click', (event) => {
+      const mapButton = event.target.closest('.ac-map-action');
+      if (mapButton) {
+        removeList();
+        openLocationPicker(input, acceptPlace);
+        return;
+      }
+      const option = event.target.closest('.ac-item');
+      if (!option) return;
+      const chosen = places[Number(option.dataset.idx)];
+      if (chosen) acceptPlace(chosen);
+    });
+    wrap.appendChild(listEl);
+    input.setAttribute('aria-expanded', 'true');
+  };
+
+  input.addEventListener('focus', () => {
+    if (input.value.trim().length < 2) renderList([], 'Type a place or choose a point on the map.');
+  });
+
   input.addEventListener('input', () => {
+    delete input.dataset.lat;
+    delete input.dataset.lng;
     clearTimeout(timer);
+    if (controller) controller.abort();
+    const version = ++requestVersion;
     const q = input.value.trim();
     if (q.length < 2) {
-      removeList();
+      renderList([], q ? 'Enter at least two characters for suggestions.' : 'Type a place or choose a point on the map.');
       return;
     }
+    renderList([], 'Searching places…');
     timer = setTimeout(async () => {
+      controller = new AbortController();
       try {
-        const res = await api(`/geo/autocomplete?q=${encodeURIComponent(q)}&limit=6`);
+        const res = await api(`/geo/autocomplete?q=${encodeURIComponent(q)}&limit=6`, { signal: controller.signal });
+        if (version !== requestVersion || q !== input.value.trim()) return;
         const places = res.places || [];
-        removeList();
-        if (!places.length) return;
-        listEl = document.createElement('div');
-        listEl.className = 'ac-list';
-        listEl.innerHTML = places
-          .map(
-            (p, idx) =>
-              `<button type="button" class="ac-item" data-idx="${idx}"><b>${esc(p.name)}</b><small>${esc(p.address)}</small></button>`
-          )
-          .join('');
-        listEl.addEventListener('click', (e) => {
-          const btn = e.target.closest('.ac-item');
-          if (!btn) return;
-          const chosen = places[Number(btn.dataset.idx)];
-          input.value = chosen.name;
-          input.dataset.lat = chosen.lat;
-          input.dataset.lng = chosen.lng;
-          removeList();
-          if (onSelect) onSelect(chosen);
-        });
-        wrap.appendChild(listEl);
-      } catch {
-        // Ignore autocomplete network errors
+        renderList(places, places.length ? '' : 'No matches found. Try the map picker.');
+      } catch (error) {
+        if (error.name === 'AbortError' || version !== requestVersion) return;
+        renderList([], 'Suggestions are unavailable right now. You can still choose on the map.');
       }
-    }, 180);
+    }, 450);
+  });
+
+  input.addEventListener('keydown', (event) => {
+    if (!listEl) return;
+    const options = [...listEl.querySelectorAll('.ac-item')];
+    if (event.key === 'ArrowDown' && options.length) {
+      event.preventDefault();
+      activeIndex = (activeIndex + 1) % options.length;
+      options.forEach((option, idx) => option.setAttribute('aria-selected', String(idx === activeIndex)));
+      options[activeIndex].focus();
+    } else if (event.key === 'Escape') {
+      removeList();
+    }
+  });
+
+  wrap.addEventListener('keydown', (event) => {
+    if (!listEl || !event.target.matches('.ac-item')) return;
+    const options = [...listEl.querySelectorAll('.ac-item')];
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      activeIndex = (activeIndex + direction + options.length) % options.length;
+      options.forEach((option, idx) => option.setAttribute('aria-selected', String(idx === activeIndex)));
+      options[activeIndex].focus();
+    } else if (event.key === 'Escape') {
+      removeList();
+      input.focus();
+    }
   });
 
   document.addEventListener('click', (e) => {
     if (!wrap.contains(e.target)) removeList();
+  });
+}
+
+function openLocationPicker(input, onSelect) {
+  const title = input.name === 'origin' ? 'Choose your starting point' : 'Choose your destination';
+  const body = openModal(title, `<p class="muted">Click the map to look up an address, then choose it to fill this field.</p><div id="locationPickerMap" class="map-picker-map" role="application" aria-label="Pick a location on the map"></div><p id="locationPickerStatus" class="map-picker-status" aria-live="polite">Click anywhere on the map to choose a location.</p><div class="map-picker-actions"><button type="button" class="button button-primary" id="useMapLocation" disabled>Use this location</button></div>`);
+  const mapEl = body.querySelector('#locationPickerMap');
+  const status = body.querySelector('#locationPickerStatus');
+  const useButton = body.querySelector('#useMapLocation');
+  if (!window.L) {
+    status.textContent = 'The map library did not load. Use the place suggestions or check your internet connection.';
+    return;
+  }
+
+  const hasPreviousPoint = Number.isFinite(Number(input.dataset.lat)) && Number.isFinite(Number(input.dataset.lng));
+  const initialPoint = hasPreviousPoint ? [Number(input.dataset.lat), Number(input.dataset.lng)] : [20.5937, 78.9629];
+  const map = window.L.map(mapEl, { scrollWheelZoom: false }).setView(initialPoint, hasPreviousPoint ? 13 : 5);
+  window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
+    maxZoom: 19,
+  }).addTo(map);
+  let marker = null;
+  let selectedPlace = null;
+  let lookupVersion = 0;
+  setTimeout(() => map.invalidateSize(), 120);
+
+  const modalRoot = document.getElementById('modalRoot');
+  const cleanupMap = (event) => {
+    if (event.target.id === 'closeModalBtn' || event.target.id === 'activeModal') {
+      map.remove();
+      modalRoot.removeEventListener('click', cleanupMap);
+    }
+  };
+  modalRoot.addEventListener('click', cleanupMap);
+
+  map.on('click', async ({ latlng }) => {
+    const currentLookup = ++lookupVersion;
+    selectedPlace = null;
+    useButton.disabled = true;
+    status.textContent = 'Finding the nearest address…';
+    if (marker) marker.remove();
+    marker = window.L.circleMarker(latlng, { radius: 9, color: '#fff', weight: 3, fillColor: '#19745e', fillOpacity: 1 }).addTo(map);
+    try {
+      const result = await api(`/geo/reverse?lat=${encodeURIComponent(latlng.lat)}&lng=${encodeURIComponent(latlng.lng)}`);
+      if (currentLookup !== lookupVersion) return;
+      selectedPlace = result.place;
+      status.textContent = `${selectedPlace.name} · ${selectedPlace.address}`;
+      useButton.disabled = false;
+    } catch (error) {
+      if (currentLookup !== lookupVersion) return;
+      status.textContent = error.message || 'No address was found there. Try another nearby point.';
+    }
+  });
+
+  useButton.addEventListener('click', () => {
+    if (!selectedPlace) return;
+    onSelect(selectedPlace);
+    map.remove();
+    modalRoot.removeEventListener('click', cleanupMap);
+    closeModal();
   });
 }
