@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const { randomBytes } = require('node:crypto');
 const app = require('../src/server');
 const db = require('../src/config/database');
 
@@ -8,6 +9,7 @@ let server;
 let baseUrl;
 const createdUserIds = [];
 const createdRideIds = [];
+let createdPromoCode;
 
 async function api(path, { method = 'GET', token, body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -32,6 +34,7 @@ test.before(async () => {
 });
 
 test.after(async () => {
+  if (createdPromoCode) await db.execute('DELETE FROM promo_codes WHERE code = ?', [createdPromoCode]);
   if (createdRideIds.length) {
     const rph = createdRideIds.map(() => '?').join(',');
     await db.execute(`DELETE FROM transactions WHERE ride_id IN (${rph})`, createdRideIds);
@@ -54,6 +57,12 @@ test.after(async () => {
 
 test('Checkout quote, promo code, wallet escrow hold, 4-digit PIN release, ride completion, payout, and receipt', async () => {
   const ts = Date.now();
+  const promoCode = `M6_${randomBytes(8).toString('hex').toUpperCase()}`;
+  await db.execute(
+    'INSERT INTO promo_codes (code, discount_type, discount_value, max_discount, min_order, usage_limit, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [promoCode, 'percent', 10, 100, 0, 500, true]
+  );
+  createdPromoCode = promoCode;
   const dReg = await api('/auth/register', { method: 'POST', body: { name: 'M6 Driver', email: `m6d_${ts}@ex.com`, password: 'StrongPassword123!', role: 'driver' } });
   const pReg = await api('/auth/register', { method: 'POST', body: { name: 'M6 Pax', email: `m6p_${ts}@ex.com`, password: 'StrongPassword123!', role: 'passenger' } });
   createdUserIds.push(dReg.data.user.id, pReg.data.user.id);
@@ -75,11 +84,11 @@ test('Checkout quote, promo code, wallet escrow hold, 4-digit PIN release, ride 
   const rideId = pub.data.id;
   createdRideIds.push(rideId);
 
-  // Quote with WELCOME10 promo
+  // Quote with the test's own promo code
   const quoteRes = await api('/payments/quote', {
     method: 'POST',
     token: pReg.data.token,
-    body: { rideId, seats: 1, paymentMethod: 'wallet', promoCode: 'WELCOME10' },
+    body: { rideId, seats: 1, paymentMethod: 'wallet', promoCode },
   });
   assert.equal(quoteRes.status, 200);
   assert.equal(quoteRes.data.quote.promoValid, true);
@@ -98,7 +107,7 @@ test('Checkout quote, promo code, wallet escrow hold, 4-digit PIN release, ride 
   const book = await api('/bookings', {
     method: 'POST',
     token: pReg.data.token,
-    body: { rideId, seats: 1, paymentMethod: 'wallet', promoCode: 'WELCOME10' },
+    body: { rideId, seats: 1, paymentMethod: 'wallet', promoCode },
   });
   assert.equal(book.status, 201);
   assert.equal(book.data.paymentStatus, 'escrow_held');
@@ -143,7 +152,7 @@ test('Checkout quote, promo code, wallet escrow hold, 4-digit PIN release, ride 
   // Receipt
   const receipt = await api(`/payments/receipts/${book.data.bookingId}`, { token: pReg.data.token });
   assert.equal(receipt.status, 200);
-  assert.equal(receipt.data.receipt.promoCode, 'WELCOME10');
+  assert.equal(receipt.data.receipt.promoCode, promoCode);
   assert.equal(receipt.data.receipt.bookingStatus, 'completed');
   assert.equal(receipt.data.receipt.paymentStatus, 'released');
 });

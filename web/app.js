@@ -1,4 +1,5 @@
 const API_BASE = window.GOTOGETHER_API_BASE || 'http://localhost:4000/api';
+/** @param {string} id @returns {any} */
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const money = value => `₹${Number(value || 0).toLocaleString('en-IN')}`;
@@ -6,7 +7,6 @@ const readUser = () => { try { return JSON.parse(localStorage.getItem('gt_user')
 let token = localStorage.getItem('gt_token') || '';
 let user = readUser();
 let authMode = 'login';
-let activeScreen = 'home';
 let currentRide = null;
 let tripItems = [];
 let offeredTripItems = [];
@@ -67,7 +67,7 @@ function setAccount() {
 function setNavState(screen) {
   const navScreen = ({details:'search', confirmation:'trips', offer:'profile'})[screen] || screen;
   document.querySelectorAll('[data-screen]').forEach(button => {
-    const selected = button.dataset.screen === navScreen;
+    const selected = button.getAttribute('data-screen') === navScreen;
     button.classList.toggle('active', selected);
     if (button.matches('[role="tab"]')) button.setAttribute('aria-selected', String(selected));
   });
@@ -76,7 +76,6 @@ function setNavState(screen) {
 function showScreen(screen) {
   if (!$( `screen-${screen}` )) screen = 'home';
   if (screen !== 'track' && trackRefreshTimer) { clearTimeout(trackRefreshTimer); trackRefreshTimer = null; }
-  activeScreen = screen;
   document.querySelectorAll('.screen').forEach(section => section.classList.toggle('active', section.id === `screen-${screen}`));
   setNavState(screen);
   window.scrollTo({top:0, behavior:'smooth'});
@@ -111,7 +110,7 @@ function syncSearchForms(source) {
 function formQuery(form) {
   const data = new FormData(form);
   const query = new URLSearchParams();
-  ['origin','destination','date','seats'].forEach(key => { if (data.get(key)) query.set(key, data.get(key)); });
+  ['origin','destination','date','seats'].forEach(key => { if (data.get(key)) query.set(key, String(data.get(key))); });
   const coordinateParams = { origin: ['originLat', 'originLng'], destination: ['destLat', 'destLng'] };
   Object.entries(coordinateParams).forEach(([fieldName, [latParam, lngParam]]) => {
     const field = form.elements[fieldName];
@@ -232,9 +231,9 @@ async function loadPublicTrack(shareToken) {
     $('trackContent').innerHTML = `<div class="track-card panel-card"><p class="eyebrow">LIVE TRIP SHARING</p><h1>${esc(statusText)}</h1><p class="track-route">${esc(trip.origin)} <span>→</span> ${esc(trip.destination)}</p><div class="track-driver"><span class="avatar avatar-large">${esc((trip.driver_name || 'G').trim().charAt(0).toUpperCase())}</span><div><b>${esc(trip.driver_name || 'GoTogether driver')}</b><small>${esc([trip.vehicle_make, trip.vehicle_model, trip.vehicle_plate].filter(Boolean).join(' · ') || 'Vehicle details unavailable')}</small></div></div>${hasLocation ? `<div id="trackMap" class="map-box map-box-tall" aria-label="Driver's latest shared location"></div><p class="muted">Last location update: ${esc(fmtDate(trip.last_location_at))}</p>` : '<div class="track-location-empty">The driver has not shared a live location yet.</div>'}<p class="track-safety">This read-only page shows trip details and the driver’s latest shared location.</p></div>`;
     if (hasLocation && window.L) {
       const point = [Number(trip.current_lat), Number(trip.current_lng)];
-      const map = L.map('trackMap').setView(point, 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
-      L.marker(point).addTo(map).bindPopup('Latest shared location').openPopup();
+      const map = window.L.map('trackMap').setView(point, 12);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+      window.L.marker(point).addTo(map).bindPopup('Latest shared location').openPopup();
     }
     if (trip.status === 'in_progress') trackRefreshTimer = setTimeout(() => loadPublicTrack(shareToken), 20000);
   } catch (error) {
@@ -309,7 +308,7 @@ async function loadTrips() {
       tripView = user.role === 'driver' ? 'offered' : 'booked';
       tripViewUserKey = userKey;
     }
-    document.querySelectorAll('[data-trip-view]').forEach(tab => tab.classList.toggle('active', tab.dataset.tripView === tripView));
+    document.querySelectorAll('[data-trip-view]').forEach(tab => tab.classList.toggle('active', tab.getAttribute('data-trip-view') === tripView));
     renderTrips();
   } catch (error) {
     $('bookings').innerHTML = `<div class="empty-state"><h3>We couldn’t load your trips</h3><p>${esc(error.message)}</p><button class="button button-outline" id="refreshTripsInline">Try again</button></div>`;
@@ -658,10 +657,13 @@ async function submitDriverProfile(event) {
 async function submitRide(event) {
   event.preventDefault();
   if (user?.role !== 'driver') { notify('Log in with a driver account to offer a ride.', 'error'); return; }
-  const values = Object.fromEntries(new FormData(event.currentTarget));
-  values.departureAt = new Date(values.departureAt).toISOString();
-  values.seatsTotal = Number(values.seatsTotal);
-  values.pricePerSeat = Number(values.pricePerSeat);
+  const formValues = Object.fromEntries(new FormData(event.currentTarget));
+  const values = {
+    ...formValues,
+    departureAt: new Date(String(formValues.departureAt)).toISOString(),
+    seatsTotal: Number(formValues.seatsTotal),
+    pricePerSeat: Number(formValues.pricePerSeat),
+  };
   try {
     const result = await api('/rides', {method:'POST', body:JSON.stringify(values)});
     notify(`Ride #${result.id} is published.`, 'success');
@@ -824,16 +826,19 @@ async function validateSession() {
 }
 
 document.addEventListener('click', event => {
-  if (event.target.classList.contains('modal-backdrop') || event.target.closest('.close-btn')) { closeModal(); return; }
-  const screenButton = event.target.closest('[data-screen]');
+  if (!(event.target instanceof Element)) return;
+  const target = event.target;
+  const closest = selector => /** @type {HTMLElement | null} */ (target.closest(selector));
+  if (target.classList.contains('modal-backdrop') || closest('.close-btn')) { closeModal(); return; }
+  const screenButton = closest('[data-screen]');
   if (screenButton) { event.preventDefault(); showScreen(screenButton.dataset.screen); return; }
-  const detailsButton = event.target.closest('[data-action="details"]');
+  const detailsButton = closest('[data-action="details"]');
   if (detailsButton) { openRide(detailsButton.dataset.rideId); return; }
-  const verifyButton = event.target.closest('[data-action="verify"]');
+  const verifyButton = closest('[data-action="verify"]');
   if (verifyButton) { verifyDriver(verifyButton.dataset.driverId, verifyButton.dataset.status); return; }
-  const cancelButton = event.target.closest('[data-action="cancel"]');
+  const cancelButton = closest('[data-action="cancel"]');
   if (cancelButton) { cancelBooking(cancelButton.dataset.bookingId); return; }
-  const actionButton = event.target.closest('[data-action]');
+  const actionButton = closest('[data-action]');
   if (actionButton) {
     const {action} = actionButton.dataset;
     if (action === 'review') { openReviewForm(actionButton.dataset.bookingId, actionButton.dataset.driver === 'true'); return; }
@@ -844,7 +849,7 @@ document.addEventListener('click', event => {
     if (action === 'share-location') { shareCurrentLocation(actionButton.dataset.rideId); return; }
     if (action === 'ride-status') { changeRideStatus(actionButton.dataset.rideId, actionButton.dataset.next); return; }
   }
-  const destination = event.target.closest('[data-from][data-to]');
+  const destination = closest('[data-from][data-to]');
   if (destination) {
     $('searchForm').elements.origin.value = destination.dataset.from;
     $('searchForm').elements.destination.value = destination.dataset.to;
@@ -858,9 +863,9 @@ document.addEventListener('click', event => {
     searchRides();
     return;
   }
-  if (event.target.closest('#retrySearch')) searchRides();
-  if (event.target.closest('#retryAdmin')) loadAdmin();
-  if (event.target.closest('#refreshTripsInline')) loadTrips();
+  if (closest('#retrySearch')) searchRides();
+  if (closest('#retryAdmin')) loadAdmin();
+  if (closest('#refreshTripsInline')) loadTrips();
 });
 
 $('headerAuth').addEventListener('click', () => showScreen(user ? 'profile' : 'auth'));
@@ -878,8 +883,8 @@ $('otpPhone').addEventListener('input', () => {
   $('authForm').elements.otpCode.required = false;
 });
 document.querySelector('.oauth-row').addEventListener('click', (event) => {
-  const button = event.target.closest('[data-oauth]');
-  if (button) handleOAuthClick(button.dataset.oauth);
+  const button = event.target instanceof Element ? event.target.closest('[data-oauth]') : null;
+  if (button) handleOAuthClick(button.getAttribute('data-oauth'));
 });
 $('driverForm').addEventListener('submit', submitDriverProfile);
 $('rideForm').addEventListener('submit', submitRide);
@@ -887,12 +892,12 @@ $('refreshTrips').addEventListener('click', loadTrips);
 $('loadAdmin').addEventListener('click', loadAdmin);
 document.addEventListener('submit', handleMilestoneForm);
 document.querySelectorAll('[data-trip-view]').forEach(button => button.addEventListener('click', () => {
-  tripView = button.dataset.tripView;
+  tripView = button.getAttribute('data-trip-view');
   document.querySelectorAll('[data-trip-view]').forEach(tab => tab.classList.toggle('active', tab === button));
   renderTrips();
 }));
 document.querySelectorAll('[data-trip-filter]').forEach(button => button.addEventListener('click', () => {
-  tripFilter = button.dataset.tripFilter;
+  tripFilter = button.getAttribute('data-trip-filter');
   document.querySelectorAll('[data-trip-filter]').forEach(tab => tab.classList.toggle('active', tab === button));
   renderTrips();
 }));

@@ -21,14 +21,6 @@
       "command": "npm run seed:demo",
       "options": { "cwd": "${workspaceFolder}/backend" },
       "problemMatcher": []
-    },
-    {
-      "label": "GoTogether: Flutter dependencies",
-      "type": "process",
-      "command": "${workspaceFolder}/flutter/bin/flutter.bat",
-      "args": ["pub", "get"],
-      "options": { "cwd": "${workspaceFolder}/mobile" },
-      "problemMatcher": []
     }
   ]
 }

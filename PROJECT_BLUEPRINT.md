@@ -12,7 +12,6 @@
 - **Database:** MySQL 8.4 (`MySQL84` service running on `127.0.0.1:3306`, schema `rideshare` via `mysql2/promise` in `backend/src/config/database.js`).
 - **Authentication:** Custom JWT (`jsonwebtoken`) + `bcryptjs` password hashing (`backend/src/middleware/auth.js`).
 - **Web Frontend:** Vanilla HTML5 / CSS3 / ES6 JS SPA (`web/index.html`, `web/style.css`, `web/app.js`) with CSS custom properties (`--teal`, `--teal-deep`, `--mint`, `--amber`, `--coral`, `--paper`, etc.).
-- **Mobile Frontend:** Flutter / Dart GoTogether app (`mobile/pubspec.yaml`, `mobile/lib/main.dart`, `mobile/lib/api.dart`, `mobile/lib/screens.dart`) using `http` and `shared_preferences`, with Android and Flutter Web runners.
 
 ### Currently Implemented Features
 1. **Database (`database/schema.sql`):**
@@ -28,8 +27,8 @@
    - `POST /api/rides`, `GET /api/rides/search` (basic `LIKE` on `origin`/`destination` and exact `DATE(departure_at)`), `GET /api/rides/:id`
    - `POST /api/bookings` (transactional `FOR UPDATE` seat decrement), `GET /api/bookings/my`, `POST /api/bookings/:id/cancel`
    - `GET /api/admin/overview`, `GET /api/admin/drivers`, `POST /api/admin/drivers/:id/verify`, `GET /api/admin/rides`, `GET /api/admin/bookings`, `POST /api/admin/users/:id/suspend`
-3. **Web & Mobile Clients:**
-   - Responsive GoTogether website and Flutter app with account access, ride search and publishing, trip details and booking, profiles, driver verification, trip history, post-trip reviews, safety reports, and live trip tracking. The web console also includes driver and ID review, report moderation, promotions, and platform metrics.
+3. **Web Client:**
+   - Responsive GoTogether website with account access, ride search and publishing, trip details and booking, profiles, driver verification, trip history, post-trip reviews, safety reports, and live trip tracking. The web console also includes driver and ID review, report moderation, promotions, and platform metrics.
 
 ---
 
@@ -55,7 +54,7 @@
   - Refactor `backend/src/` into modular layers: `config/`, `db/`, `middleware/`, `adapters/` (`geoAdapter`, `smsAdapter`, `oauthAdapter`, `paymentAdapter`), `services/` (`authService`, `profileService`, `pricingService`, `routeMatchingService`, `bookingService`, `messagingService`, `paymentService`, `reviewService`, `notificationService`), `routes/`.
   - Implement Email/Password, Phone OTP login/signup, OAuth sandbox/adapter, Public Member Profiles, Experience Level computation, Govt ID & License upload/verification, Travel Preferences (`Bla`/`BlaBla`/`BlaBlaBla` + Music/Smoking/Pets), and Vehicle Garage CRUD.
 - [x] **Milestone 2: Geospatial Engine, Publish Ride & Cost-Sharing Pricing**
-  - Build `geoAdapter` (OpenStreetMap Nominatim + OSRM routing with resilient local Indian/global intercity coordinates & route fallback).
+  - Build `geoAdapter` (Photon place search and OSRM routing with local intercity coordinates and route fallback).
   - Build `pricingService` (cost-sharing distance formula, fuel/toll estimates, min/max price caps, proportional segment pricing).
   - Implement Publish Ride API & interactive Leaflet UI: Origin/Destination autocomplete, multi-route alternative selection on map, Stopovers/Waypoints builder, Return Ride one-click publishing, Max 2 in back, Luggage size, Ladies-only, Instant vs Manual booking mode.
 - [x] **Milestone 3: Search, Stopover Route Matching, Filters & Ride Alerts**
@@ -77,6 +76,6 @@
 - [x] **Milestone 7: Two-Way Blind Ratings, Live Trip Sharing, Safety & Admin Moderation**
   - Build `reviewService` with two-way blind reveal logic (revealed when both submit OR 14 days post-completion) + driving skill ratings + dynamic user rating & experience level recalculation.
   - Implement Live Trip Sharing public read-only route (`/track/:token` & API) and Report User/Ride workflow.
-  - Upgrade Admin Moderation Dashboard (ID/License verification queue, Driver verification, Reports/Disputes resolution, Promo code manager, Platform metrics) and sync Flutter client models/endpoints (`mobile/`).
+  - Upgrade Admin Moderation Dashboard with ID and license verification, driver verification, report resolution, promo codes, and platform metrics.
   - Run comprehensive end-to-end automated API & DB verification tests + manual UI walk-through across all user flows.
-  - Verification completed: all 8 backend integration suites pass; Flutter analysis passes and the Flutter Web build succeeds; frontend/backend syntax checks pass; manual walkthrough covered passenger review/report, public live tracking, and ID/report/promo moderation flows. Android runner files are generated; a local Android SDK is needed to build or launch the Android target.
+  - Website and backend verification commands are maintained in `README.md`.

@@ -1,5 +1,6 @@
 export const API_BASE = window.GOTOGETHER_API_BASE || 'http://localhost:4000/api';
 
+/** @param {string} id @returns {any} */
 export const $ = (id) => document.getElementById(id);
 
 export const esc = (value) =>

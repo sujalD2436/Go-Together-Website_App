@@ -4,8 +4,8 @@ import '../app.js?v=20261215';
 import { attachAutocomplete } from './map.js';
 
 function copySelectedPlace(input, place) {
-  const otherForm = document.getElementById(input.form?.id === 'searchForm' ? 'quickSearchForm' : 'searchForm');
-  const matchingInput = otherForm?.elements[input.name];
+  const otherForm = /** @type {HTMLFormElement | null} */ (document.getElementById(input.form?.id === 'searchForm' ? 'quickSearchForm' : 'searchForm'));
+  const matchingInput = /** @type {HTMLInputElement | null} */ (otherForm?.elements.namedItem(input.name));
   if (!matchingInput) return;
   matchingInput.value = place.name;
   matchingInput.dataset.lat = place.lat;

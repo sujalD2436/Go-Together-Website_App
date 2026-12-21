@@ -72,7 +72,7 @@ export function initAuth({ onAuthenticated }) {
 
   document.querySelectorAll('[data-oauth]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const provider = btn.dataset.oauth;
+      const provider = btn.getAttribute('data-oauth');
       const defaultEmail = `demo.${provider}@gotogether.local`;
       const email = window.prompt(`Continue with ${provider.toUpperCase()} (Sandbox)\nEnter email:`, defaultEmail);
       if (!email) return;
