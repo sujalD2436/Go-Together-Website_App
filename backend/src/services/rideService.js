@@ -15,7 +15,7 @@ function registerAlertHook(fn) {
   alertHook = fn;
 }
 
-async function previewRoute({ origin, destination, stopovers = [] }) {
+async function previewRoute({ origin, destination, stopovers = [], vehicleCategory = 'four_wheeler' }) {
   if (!origin || !destination) {
     throw httpError('Origin and destination are required for route preview');
   }
@@ -24,7 +24,7 @@ async function previewRoute({ origin, destination, stopovers = [] }) {
   const { resolvedWaypoints, alternatives } = await getRouteAlternatives(waypoints);
 
   const enriched = alternatives.map((alt) => {
-    const pricing = estimatePricing(alt.distanceKm);
+    const pricing = estimatePricing(alt.distanceKm, vehicleCategory);
     const stops = computeStopPrices(alt.stops, pricing.recommendedPrice);
     return { ...alt, pricing, stops };
   });
@@ -183,11 +183,16 @@ async function publishRide(driverId, payload) {
   }
 
   let resolvedVehicleId = vehicleId ? Number(vehicleId) : null;
+  let vehicleCategory = 'four_wheeler';
   if (resolvedVehicleId) {
-    const [veh] = await db.execute('SELECT id FROM vehicles WHERE id = ? AND user_id = ?', [resolvedVehicleId, driverId]);
+    const [veh] = await db.execute('SELECT id, vehicle_type, seats_capacity FROM vehicles WHERE id = ? AND user_id = ?', [resolvedVehicleId, driverId]);
     if (!veh.length) throw httpError('Selected vehicle does not belong to your garage', 400);
+    if (['motorcycle', 'scooter'].includes(veh[0].vehicle_type)) vehicleCategory = 'two_wheeler';
+    if (seats > Number(veh[0].seats_capacity)) throw httpError('Seats exceed the selected vehicle capacity');
   } else {
-    const [defVeh] = await db.execute('SELECT id FROM vehicles WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1', [driverId]);
+    const [defVeh] = await db.execute('SELECT id, vehicle_type, seats_capacity FROM vehicles WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1', [driverId]);
+    if (['motorcycle', 'scooter'].includes(defVeh[0]?.vehicle_type)) vehicleCategory = 'two_wheeler';
+    if (defVeh.length && seats > Number(defVeh[0].seats_capacity)) throw httpError('Seats exceed the default vehicle capacity');
     resolvedVehicleId = defVeh[0]?.id || null;
   }
 
@@ -204,7 +209,7 @@ async function publishRide(driverId, payload) {
   const { alternatives } = await getRouteAlternatives(waypoints);
   const chosenRoute = alternatives[Math.min(Math.max(0, Number(routeIndex) || 0), alternatives.length - 1)];
 
-  const pricing = estimatePricing(chosenRoute.distanceKm);
+  const pricing = estimatePricing(chosenRoute.distanceKm, vehicleCategory);
   if (price < pricing.minPrice || price > pricing.maxPrice) {
     throw httpError(
       `Cost-sharing compliance: price per seat for this ${chosenRoute.distanceKm} km route must be between ₹${pricing.minPrice} and ₹${pricing.maxPrice} (recommended ₹${pricing.recommendedPrice})`
@@ -301,7 +306,7 @@ async function getMyPublishedRides(driverId) {
     rideIds
   );
   const [bookings] = await db.execute(
-    `SELECT b.*, u.name AS passenger_name, u.avatar_url AS passenger_avatar, u.rating_avg AS passenger_rating,
+    `SELECT b.*, COALESCE(b.recipient_name, u.name) AS passenger_name, u.avatar_url AS passenger_avatar, u.rating_avg AS passenger_rating,
             u.email_verified AS passenger_email_verified, u.phone_verified AS passenger_phone_verified, u.gov_id_status AS passenger_gov_id
      FROM bookings b JOIN users u ON u.id = b.passenger_id
      WHERE b.ride_id IN (${placeholders})

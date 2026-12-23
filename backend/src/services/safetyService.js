@@ -7,14 +7,14 @@ function httpError(message, status = 400) {
   return err;
 }
 
-const VALID_REPORT_CATEGORIES = ['safety', 'no_show', 'pricing_abuse', 'harassment', 'fake_profile', 'other'];
+const VALID_REPORT_CATEGORIES = ['safety', 'no_show', 'pricing_abuse', 'harassment', 'fake_profile', 'spam', 'repeated_cancellation', 'malicious_content', 'other'];
 
 async function getPublicLiveTrip(token) {
   if (!str(token, 64)) throw httpError('Invalid tracking token');
   const [rows] = await db.execute(
     `SELECT r.id, r.origin, r.origin_lat, r.origin_lng, r.destination, r.dest_lat, r.dest_lng,
             r.departure_at, r.arrival_at, r.distance_km, r.duration_min, r.route_polyline, r.route_summary,
-            r.status, r.current_lat, r.current_lng, r.last_location_at, r.started_at, r.completed_at,
+            r.status, r.current_lat, r.current_lng, r.last_location_at, r.current_accuracy_m, r.location_observed_at, r.started_at, r.completed_at,
             u.name AS driver_name, u.avatar_url AS driver_avatar, u.rating_avg AS driver_rating,
             u.gov_id_status, u.phone_verified, u.email_verified,
             v.make AS vehicle_make, v.model AS vehicle_model, v.color AS vehicle_color, v.license_plate AS vehicle_plate
@@ -40,9 +40,15 @@ async function getPublicLiveTrip(token) {
   };
 }
 
-async function updateLiveLocation(driverId, rideId, { lat, lng }) {
+async function updateLiveLocation(driverId, rideId, { lat, lng, accuracy, observedAt }) {
   const latitude = Number(lat);
   const longitude = Number(lng);
+  const accuracyMeters = accuracy == null ? null : Number(accuracy);
+  const observed = observedAt ? new Date(observedAt) : new Date();
+  if ((accuracyMeters != null && (!Number.isFinite(accuracyMeters) || accuracyMeters < 0 || accuracyMeters > 100000)) ||
+      Number.isNaN(observed.getTime()) || Math.abs(Date.now() - observed.getTime()) > 5 * 60 * 1000) {
+    throw httpError('Location accuracy or timestamp is invalid or too old');
+  }
   if (lat == null || lat === '' || lng == null || lng === '' ||
       !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
       !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
@@ -54,8 +60,9 @@ async function updateLiveLocation(driverId, rideId, { lat, lng }) {
   if (!['published', 'in_progress'].includes(rides[0].status)) throw httpError('Live location is closed for this ride', 409);
 
   await db.execute(
-    `UPDATE rides SET current_lat = ?, current_lng = ?, last_location_at = UTC_TIMESTAMP() WHERE id = ?`,
-    [latitude, longitude, rideId]
+    `UPDATE rides SET current_lat = ?, current_lng = ?, current_accuracy_m = ?,
+      location_observed_at = ?, last_location_at = UTC_TIMESTAMP() WHERE id = ?`,
+    [latitude, longitude, accuracyMeters, observed.toISOString().slice(0, 19).replace('T', ' '), rideId]
   );
   return { ok: true, lat: latitude, lng: longitude, updatedAt: new Date().toISOString() };
 }

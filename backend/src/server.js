@@ -24,6 +24,7 @@ const paymentRoutes = require('./routes/paymentRoutes');
 const reviewRoutes = require('./routes/reviewRoutes');
 const safetyRoutes = require('./routes/safetyRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const subscriptionRoutes = require('./routes/subscriptionRoutes');
 const rideService = require('./services/rideService');
 const rideAlertService = require('./services/rideAlertService');
 
@@ -36,6 +37,15 @@ app.use(express.json({ limit: '512kb' }));
 app.use('/api/', rateLimit({ windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: true, legacyHeaders: false }));
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'gotogether-api' }));
+app.get('/api/ready', async (req, res) => {
+  try {
+    await db.query('SELECT booking_for FROM bookings LIMIT 1');
+    await db.query('SELECT current_accuracy_m FROM rides LIMIT 1');
+    res.json({ status: 'ready' });
+  } catch {
+    res.status(503).json({ status: 'unavailable' });
+  }
+});
 
 app.use('/api/auth', authRoutes);
 app.use('/api/profile', profileRoutes);
@@ -51,6 +61,7 @@ app.use('/api/safety', safetyRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
 
 app.get('/api/me', auth, asyncRoute(async (req, res) => {
   const [driverRows] = await db.execute('SELECT verification_status FROM driver_profiles WHERE user_id = ?', [req.user.id]);
@@ -60,8 +71,8 @@ app.get('/api/me', auth, asyncRoute(async (req, res) => {
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'API route not found' }));
 
-// Optional static web client serving (keeps port 8080 static server working too)
-const webDir = path.resolve(__dirname, '../../web');
+// Hosted builds serve the generated website alongside the API.
+const webDir = path.resolve(__dirname, process.env.NODE_ENV === 'production' ? '../../web/dist' : '../../web');
 app.use(express.static(webDir));
 app.get('/track/:token', (req, res) => {
   res.redirect(`/#track/${encodeURIComponent(req.params.token)}`);

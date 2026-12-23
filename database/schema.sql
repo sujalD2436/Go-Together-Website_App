@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
   year SMALLINT UNSIGNED NULL,
   color VARCHAR(50) NOT NULL DEFAULT 'Silver',
   license_plate VARCHAR(40) NOT NULL,
-  vehicle_type ENUM('hatchback','sedan','suv','mpv','ev','luxury') NOT NULL DEFAULT 'sedan',
+  vehicle_type ENUM('hatchback','sedan','suv','mpv','ev','luxury','motorcycle','scooter') NOT NULL DEFAULT 'sedan',
   seats_capacity INT UNSIGNED NOT NULL DEFAULT 4,
   comfort_features JSON NULL,
   is_default BOOLEAN NOT NULL DEFAULT FALSE,
@@ -120,6 +120,8 @@ CREATE TABLE IF NOT EXISTS rides (
   current_lat DECIMAL(10,7) NULL,
   current_lng DECIMAL(10,7) NULL,
   last_location_at DATETIME NULL,
+  current_accuracy_m DECIMAL(10,2) NULL,
+  location_observed_at DATETIME NULL,
   started_at DATETIME NULL,
   completed_at DATETIME NULL,
   notes VARCHAR(1000),
@@ -153,6 +155,11 @@ CREATE TABLE IF NOT EXISTS bookings (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   ride_id BIGINT UNSIGNED NOT NULL,
   passenger_id BIGINT UNSIGNED NOT NULL,
+  booking_for ENUM('self','other') NOT NULL DEFAULT 'self',
+  recipient_name VARCHAR(120) NULL,
+  recipient_contact VARCHAR(190) NULL,
+  offered_price_per_seat DECIMAL(10,2) NULL,
+  tip_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
   pickup_stop_order INT UNSIGNED NOT NULL DEFAULT 0,
   dropoff_stop_order INT UNSIGNED NOT NULL DEFAULT 1,
   pickup_name VARCHAR(180) NULL,
@@ -319,7 +326,7 @@ CREATE TABLE IF NOT EXISTS reports (
   reporter_id BIGINT UNSIGNED NOT NULL,
   reported_user_id BIGINT UNSIGNED NULL,
   ride_id BIGINT UNSIGNED NULL,
-  category ENUM('safety','no_show','pricing_abuse','harassment','fake_profile','other') NOT NULL DEFAULT 'other',
+  category ENUM('safety','no_show','pricing_abuse','harassment','fake_profile','spam','repeated_cancellation','malicious_content','other') NOT NULL DEFAULT 'other',
   description TEXT NOT NULL,
   status ENUM('open','investigating','resolved','dismissed') NOT NULL DEFAULT 'open',
   admin_notes TEXT NULL,
@@ -339,4 +346,36 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
   details JSON NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_audit_admin FOREIGN KEY (admin_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS subscription_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  months INT UNSIGNED NOT NULL,
+  quoted_price DECIMAL(10,2) NULL,
+  status ENUM('pending','approved','declined') NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_subscription_requests_user (user_id, status),
+  CONSTRAINT fk_subscription_request_user FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  request_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  INDEX idx_subscriptions_user (user_id, ends_at),
+  CONSTRAINT fk_subscription_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_subscription_request FOREIGN KEY (request_id) REFERENCES subscription_requests(id)
+);
+
+CREATE TABLE IF NOT EXISTS driver_vehicle_media (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  category ENUM('front','rear','side','interior','condition','extra') NOT NULL,
+  kind ENUM('photo','video') NOT NULL,
+  media_url VARCHAR(1000) NOT NULL,
+  UNIQUE KEY uq_driver_media_category (user_id, category),
+  CONSTRAINT fk_driver_media_user FOREIGN KEY (user_id) REFERENCES users(id)
 );

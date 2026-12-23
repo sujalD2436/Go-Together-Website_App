@@ -50,6 +50,7 @@ async function searchRides(params = {}) {
     destLng,
     date = '',
     seats = '1',
+    vehicleCategory = '',
     radiusKm = '35',
     sortBy = 'earliest',
     timeSlots = '',
@@ -60,6 +61,12 @@ async function searchRides(params = {}) {
     petsAllowed = 'false',
     ladiesOnly = 'false',
   } = params;
+
+  if (vehicleCategory && !['two_wheeler', 'four_wheeler'].includes(vehicleCategory)) {
+    const err = new Error('Choose a valid vehicle category');
+    err.status = 400;
+    throw err;
+  }
 
   const requestedSeats = Number(seats);
   if (!Number.isInteger(requestedSeats) || requestedSeats < 1 || requestedSeats > 8) {
@@ -73,19 +80,29 @@ async function searchRides(params = {}) {
   const destText = String(destination || '').trim();
 
   let originCoords = null;
-  if (Number.isFinite(Number(originLat)) && Number.isFinite(Number(originLng)) && originLat !== '' && originLng !== '') {
+  if (originLat != null && originLng != null && originLat !== '' && originLng !== '' &&
+      Number.isFinite(Number(originLat)) && Number.isFinite(Number(originLng))) {
     originCoords = { lat: Number(originLat), lng: Number(originLng) };
   } else if (originText) {
-    const resolved = await resolvePlace(originText);
-    if (resolved?.source !== 'synthetic') originCoords = { lat: resolved.lat, lng: resolved.lng };
+    try {
+      const resolved = await resolvePlace(originText);
+      originCoords = { lat: resolved.lat, lng: resolved.lng };
+    } catch {
+      // Text matching remains available when the location provider is offline.
+    }
   }
 
   let destCoords = null;
-  if (Number.isFinite(Number(destLat)) && Number.isFinite(Number(destLng)) && destLat !== '' && destLng !== '') {
+  if (destLat != null && destLng != null && destLat !== '' && destLng !== '' &&
+      Number.isFinite(Number(destLat)) && Number.isFinite(Number(destLng))) {
     destCoords = { lat: Number(destLat), lng: Number(destLng) };
   } else if (destText) {
-    const resolved = await resolvePlace(destText);
-    if (resolved?.source !== 'synthetic') destCoords = { lat: resolved.lat, lng: resolved.lng };
+    try {
+      const resolved = await resolvePlace(destText);
+      destCoords = { lat: resolved.lat, lng: resolved.lng };
+    } catch {
+      // Text matching remains available when the location provider is offline.
+    }
   }
 
   const [rides] = await db.execute(
@@ -143,11 +160,13 @@ async function searchRides(params = {}) {
   const matched = [];
 
   for (const ride of rides) {
+    const category = !ride.vehicle_type ? null : ['motorcycle', 'scooter'].includes(ride.vehicle_type) ? 'two_wheeler' : 'four_wheeler';
+    if (vehicleCategory && category !== vehicleCategory) continue;
     let stops = stopsByRide.get(ride.id);
     if (!stops || stops.length < 2) {
       stops = [
-        { stop_order: 0, city_name: ride.origin, address: ride.origin_address || ride.origin, lat: ride.origin_lat ?? 18.5204, lng: ride.origin_lng ?? 73.8567, arrival_at: ride.departure_at, distance_from_start_km: 0, price_from_start: 0 },
-        { stop_order: 1, city_name: ride.destination, address: ride.dest_address || ride.destination, lat: ride.dest_lat ?? 19.0760, lng: ride.dest_lng ?? 72.8777, arrival_at: ride.arrival_at || ride.departure_at, distance_from_start_km: ride.distance_km || 150, price_from_start: ride.price_per_seat },
+        { stop_order: 0, city_name: ride.origin, address: ride.origin_address || ride.origin, lat: ride.origin_lat ?? null, lng: ride.origin_lng ?? null, arrival_at: ride.departure_at, distance_from_start_km: 0, price_from_start: 0 },
+        { stop_order: 1, city_name: ride.destination, address: ride.dest_address || ride.destination, lat: ride.dest_lat ?? null, lng: ride.dest_lng ?? null, arrival_at: ride.arrival_at || ride.departure_at, distance_from_start_km: ride.distance_km || 0, price_from_start: ride.price_per_seat },
       ];
     }
 
@@ -246,6 +265,8 @@ async function searchRides(params = {}) {
       vehicle_make: ride.vehicle_make,
       vehicle_model: ride.vehicle_model,
       vehicle_color: ride.vehicle_color,
+      vehicle_type: ride.vehicle_type,
+      vehicle_category: category,
       stops,
       notes: ride.notes,
     });

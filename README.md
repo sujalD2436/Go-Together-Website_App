@@ -1,60 +1,43 @@
 # GoTogether
 
-GoTogether is a responsive intercity carpooling website with an Express API and MySQL database. It supports ride search, publishing, booking, messaging, payments in sandbox mode, reviews, trip sharing, and moderation.
+GoTogether is a responsive intercity ride-sharing website with a Node.js API and MySQL database.
 
-## Project layout
+## Repository
 
-- `web/` contains the HTML, CSS, and JavaScript website.
-- `backend/` contains the API, database access, and integration tests.
-- `database/schema.sql` creates the local database and tables.
-- `.vscode/` contains website and API tasks.
+- `web/` contains the website and static build.
+- `backend/` contains the API and tests.
+- `database/schema.sql` contains the initial MySQL schema.
+- `docs/deployment.md` describes the proposed Render setup and outstanding launch requirements.
+- `docs/adsense.md` covers the optional travel-guide ad placement.
+- `CHANGE_RECORD.md` records this change set.
 
-## Run locally
+## Local development
 
-Install Node.js 20.19 or 22.13 and newer supported releases, npm, MySQL 8, and Python 3. Start MySQL and run `database/schema.sql` in MySQL Workbench once to create the `rideshare` database.
+Install Node.js, npm and MySQL 8. Create a local database using `database/schema.sql`, then configure the database connection in `backend/.env`. Copy `backend/.env.example` if no local file exists. Existing databases should be backed up before running migrations.
 
-From the project root, copy the example environment file if you do not already have one. Set the database connection values in `backend/.env` for your local installation and fill in the required application settings.
+From the repository root, run
 
 ```powershell
 if (-not (Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
 cd backend
-npm install
-```
-
-For a new local database, run migrations and add the default promo codes. Review migrations before running them against an existing database.
-
-```powershell
+npm ci
 node src/db/migrate.js
-```
-
-Start the API from the `backend` folder.
-
-```powershell
 npm run dev
 ```
 
-Leave the API running on port 4000. In a second terminal, from the project root, run the website.
+In a second terminal, from the repository root, run
 
 ```powershell
 cd web
+npm ci
 py -m http.server 8080 --bind 127.0.0.1
 ```
 
-Open [http://localhost:8080](http://localhost:8080). The API health endpoint is [http://localhost:4000/api/health](http://localhost:4000/api/health).
+Open [http://localhost:8080](http://localhost:8080). The API health endpoint is [http://localhost:4000/api/health](http://localhost:4000/api/health). VS Code also provides API and website tasks under **Terminal → Run Task**.
 
-In VS Code, **Terminal → Run Task** also offers **GoTogether: API**, **GoTogether: Website**, and **GoTogether: Seed web demo rides**. The seed task adds fictional upcoming listings for a walkthrough. Search Pune to Mumbai to see an example.
+Location suggestions and maps depend on external providers. Browser location sharing requires permission and a supported browser context. Keep the trip screen open while sharing.
 
-To present the site on a call, share the browser window. The local address is only available on your computer.
-
-## Location search and sign-in
-
-The location fields use Photon for suggestions and reverse lookup, with Leaflet and OpenStreetMap tiles for the map picker. Public services have usage limits and no availability guarantee. A hosted or self-hosted provider is appropriate for public deployment.
-
-In local development, phone sign-in displays a development code when SMS delivery is not configured. Google and Apple offer labelled local demo identities when provider credentials are absent. Real SMS and account sign-in require the corresponding provider settings in `backend/.env`.
-
-## Build and checks
-
-Install website development dependencies and run the checks and build.
+## Website checks
 
 ```powershell
 cd web
@@ -64,22 +47,26 @@ npm run typecheck
 npm run build
 ```
 
-The build writes static files to `web/dist/`. It defaults to the local API. Set `GOTOGETHER_API_BASE` to the deployed API URL before building for another environment.
+The output is in `web/dist/`. Set `GOTOGETHER_API_BASE` to the API base URL when building a separate hosted website. See the deployment notes before publishing.
 
-```powershell
-$env:GOTOGETHER_API_BASE = "https://api.example.com/api"
-npm run build
-Remove-Item Env:GOTOGETHER_API_BASE
-```
+## Current launch limitations
 
-Backend integration tests use MySQL and create and remove test records. Run them against a separate test database with the schema installed, never against a database containing live data. Set `DB_NAME` to that test database in the terminal before running the suite.
+This change set is not ready for public production use. Email OTP, subscription billing, direct media uploads, automated abuse detection and account locking remain unfinished. Legacy sign-in and payment features remain in the repository. Existing integration tests require a separate MySQL test database and some cover legacy flows. Do not run them against live customer data.
 
-```powershell
-cd backend
-npm ci
-$env:DB_NAME = "rideshare_test"
-npm test -- --test-concurrency=1
-Remove-Item Env:DB_NAME
-```
+## Membership and vehicle media
 
-The test database must exist before running the suite. Payment integrations use sandbox or direct-payment flows.
+Membership requests and ride allowances are available under Profile. The default free allowance is three rides. Configure `FREE_RIDE_LIMIT` and optional `SUBSCRIPTION_PRICE_1_MONTH`, `SUBSCRIPTION_PRICE_3_MONTH`, `SUBSCRIPTION_PRICE_6_MONTH` and `SUBSCRIPTION_PRICE_12_MONTH` in the backend environment. Prices are displayed in INR. Requests do not collect payment. Administrators can grant complimentary access or decline a request.
+
+Confirmed and completed bookings count toward the free allowance. Pending requests reserve an allowance until they expire or are declined. Cancelled bookings do not count. Active memberships allow further bookings until expiry.
+
+Driver submissions require five distinct hosted media links covering front, rear, side, interior or seat, and condition. The optional sixth link is for another view. Reviewers can open these links in the admin console. Direct file upload and managed media storage are not implemented.
+
+To run the isolated local MySQL product check from `backend/`, use `node tests/product.integration.cjs`. It creates and removes a uniquely named temporary database on the local server. It requires permission to create databases.
+
+## Check the connected database
+
+From `backend/`, run `npm run db:status` to see the configured MySQL database and product record counts. It does not print individual records. The website and API can be opened together at [http://127.0.0.1:4000](http://127.0.0.1:4000) after starting `npm start` in `backend/`.
+
+Profile edits are saved through the API when you select **Save profile**. Rides, bookings, reviews, reports and membership requests are saved when their forms are submitted. Search text and unsaved edits are temporary. Login and logout events are not recorded by the product data workflow.
+
+For an existing local database missing the newer product tables, run `npm run db:migrate-product` from `backend/`. The migration adds product columns and tables and extends the vehicle and report options. It only runs against a local MySQL host.

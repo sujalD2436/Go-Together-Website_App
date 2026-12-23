@@ -1,9 +1,10 @@
 const crypto = require('crypto');
 const db = require('../config/database');
-const { segmentSeatPrice, calculatePlatformFee } = require('./pricingService');
+const { segmentSeatPrice } = require('./pricingService');
 const { computeSegmentAvailableSeats } = require('./segmentService');
 const { createNotification } = require('./notificationService');
 const { optStr, toMysqlDatetime } = require('../utils/helpers');
+const { requireAllowance } = require('./subscriptionService');
 
 function httpError(message, status = 400) {
   const err = new Error(message);
@@ -11,7 +12,7 @@ function httpError(message, status = 400) {
   return err;
 }
 
-const VALID_PAYMENT_METHODS = ['cash', 'direct', 'card', 'upi', 'wallet'];
+const VALID_PAYMENT_METHODS = ['cash'];
 
 async function recomputeRideMinSeats(conn, rideId, seatsTotal) {
   const [stops] = await conn.execute(
@@ -51,7 +52,13 @@ async function createBooking(passengerId, payload) {
   const rideId = Number(payload?.rideId);
   const seats = Number(payload?.seats);
   const paymentMethod = payload?.paymentMethod || 'cash';
-  const promoCodeInput = payload?.promoCode ? String(payload.promoCode).trim().toUpperCase() : null;
+  const bookingFor = payload?.bookingFor || 'self';
+  const recipientName = String(payload?.recipientName || '').trim();
+  const recipientContact = String(payload?.recipientContact || '').trim();
+  if (!['self', 'other'].includes(bookingFor)) throw httpError('Choose who is travelling');
+  if (bookingFor === 'other' && (!recipientName || recipientName.length > 120 || !recipientContact || recipientContact.length > 190)) {
+    throw httpError('Enter the traveller’s name and contact details');
+  }
 
   if (!Number.isInteger(rideId) || rideId < 1 || !Number.isInteger(seats) || seats < 1 || seats > 8) {
     throw httpError('Valid rideId and seats (1–8) are required');
@@ -71,7 +78,8 @@ async function createBooking(passengerId, payload) {
 
     const [paxRows] = await conn.execute('SELECT id, name, gender, wallet_balance FROM users WHERE id = ? FOR UPDATE', [passengerId]);
     const passenger = paxRows[0];
-    if (ride.ladies_only && passenger.gender !== 'female') {
+    await requireAllowance(conn, passengerId);
+    if (ride.ladies_only && (bookingFor === 'other' || passenger.gender !== 'female')) {
       throw httpError('This ride is Ladies-Only. Update your profile gender or choose another ride.', 403);
     }
 
@@ -105,56 +113,48 @@ async function createBooking(passengerId, payload) {
       throw httpError(`Only ${avail} seat(s) available for ${pickupStop.city_name} → ${dropoffStop.city_name}`, 409);
     }
 
-    const unitPrice = segmentSeatPrice(pickupStop, dropoffStop, ride.price_per_seat);
-    const subtotal = unitPrice * seats;
-    const isOnline = ['card', 'upi', 'wallet'].includes(paymentMethod);
-    const serviceFee = isOnline ? calculatePlatformFee(subtotal) : 0;
-
-    let discountAmount = 0;
-    let appliedPromo = null;
-    if (promoCodeInput && isOnline) {
-      const [promos] = await conn.execute(
-        `SELECT * FROM promo_codes WHERE code = ? AND is_active = TRUE FOR UPDATE`,
-        [promoCodeInput]
-      );
-      if (!promos.length) throw httpError('Invalid or inactive promo code');
-      const p = promos[0];
-      if (p.expires_at && new Date(p.expires_at) <= new Date()) throw httpError('Promo code has expired');
-      if (p.usage_limit != null && p.used_count >= p.usage_limit) throw httpError('Promo code usage limit reached');
-      if (subtotal < Number(p.min_order || 0)) throw httpError(`Minimum order of ₹${p.min_order} required for this promo code`);
-
-      discountAmount = p.discount_type === 'percent'
-        ? Math.round((subtotal * Number(p.discount_value)) / 100)
-        : Math.round(Number(p.discount_value));
-      if (p.max_discount != null) discountAmount = Math.min(discountAmount, Number(p.max_discount));
-      discountAmount = Math.min(discountAmount, subtotal);
-      appliedPromo = p.code;
-      await conn.execute('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?', [p.id]);
+    const listedPrice = segmentSeatPrice(pickupStop, dropoffStop, ride.price_per_seat);
+    const offeredPrice = payload?.offeredPricePerSeat == null || payload.offeredPricePerSeat === ''
+      ? null : Number(payload.offeredPricePerSeat);
+    const minOffer = Math.max(30, Math.ceil(listedPrice * 0.8));
+    const maxOffer = Math.floor(listedPrice * 1.2);
+    if (offeredPrice != null && (!Number.isFinite(offeredPrice) || offeredPrice < minOffer || offeredPrice > maxOffer)) {
+      throw httpError(`Offer must be between ₹${minOffer} and ₹${maxOffer} per seat`);
     }
-
-    const totalPrice = Math.max(0, subtotal + serviceFee - discountAmount);
-
-    if (paymentMethod === 'wallet' && Number(passenger.wallet_balance) < totalPrice) {
-      throw httpError(`Insufficient wallet balance (₹${passenger.wallet_balance} available, ₹${totalPrice} required)`, 402);
+    const unitPrice = offeredPrice ?? listedPrice;
+    const subtotal = Math.round(unitPrice * seats * 100) / 100;
+    const tipAmount = Number(payload?.tipAmount || 0);
+    if (!Number.isFinite(tipAmount) || tipAmount < 0 || tipAmount > Math.min(500, subtotal * 0.5)) {
+      throw httpError('Tip must be between zero and half the seat total, up to ₹500');
     }
+    const serviceFee = 0;
+    const discountAmount = 0;
+    const appliedPromo = null;
 
-    const isInstant = ride.booking_mode !== 'manual';
+    const totalPrice = Math.max(0, subtotal + serviceFee - discountAmount + tipAmount);
+
+    const isInstant = ride.booking_mode !== 'manual' && offeredPrice == null && tipAmount === 0;
     const bookingStatus = isInstant ? 'confirmed' : 'pending_approval';
     const approvalExpiresAt = isInstant
       ? null
       : toMysqlDatetime(new Date(Math.min(segDeparture.getTime() - 15 * 60 * 1000, Date.now() + 6 * 3600 * 1000)));
     const rideStartPin = isInstant ? String(crypto.randomInt(1000, 9999)) : null;
-    const paymentStatus = isOnline ? 'escrow_held' : 'unpaid';
+    const paymentStatus = 'unpaid';
 
     const [ins] = await conn.execute(
       `INSERT INTO bookings (
-        ride_id, passenger_id, pickup_stop_order, dropoff_stop_order, pickup_name, dropoff_name,
+        ride_id, passenger_id, booking_for, recipient_name, recipient_contact, offered_price_per_seat, tip_amount, pickup_stop_order, dropoff_stop_order, pickup_name, dropoff_name,
         seats, seat_price_subtotal, service_fee, discount_amount, promo_code, total_price,
         payment_method, payment_status, status, approval_expires_at, ride_start_pin
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         rideId,
         passengerId,
+        bookingFor,
+        bookingFor === 'other' ? recipientName : null,
+        bookingFor === 'other' ? recipientContact : null,
+        offeredPrice,
+        tipAmount,
         pickupOrder,
         dropoffOrder,
         pickupStop.city_name,
@@ -174,34 +174,13 @@ async function createBooking(passengerId, payload) {
     );
     const bookingId = ins.insertId;
 
-    if (isOnline && totalPrice > 0) {
-      if (paymentMethod === 'wallet') {
-        await conn.execute('UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?', [totalPrice, passengerId]);
-      }
-      const receiptNo = `GT-${new Date().getFullYear()}-${String(bookingId).padStart(6, '0')}`;
-      await conn.execute(
-        `INSERT INTO transactions (user_id, booking_id, ride_id, type, amount, gateway, gateway_ref, status, description, receipt_number)
-         VALUES (?, ?, ?, 'escrow_hold', ?, ?, ?, 'completed', ?, ?)`,
-        [
-          passengerId,
-          bookingId,
-          rideId,
-          totalPrice,
-          paymentMethod === 'wallet' ? 'wallet' : 'sandbox_gateway',
-          `PAY-${crypto.randomBytes(6).toString('hex').toUpperCase()}`,
-          `Escrow hold for ${pickupStop.city_name} → ${dropoffStop.city_name} (${seats} seat${seats > 1 ? 's' : ''})`,
-          receiptNo,
-        ]
-      );
-    }
-
     await recomputeRideMinSeats(conn, rideId, ride.seats_total);
 
     return {
       bookingId,
       rideId,
       driverId: ride.driver_id,
-      passengerName: passenger.name,
+      passengerName: bookingFor === 'other' ? recipientName : passenger.name,
       pickupName: pickupStop.city_name,
       dropoffName: dropoffStop.city_name,
       seats,

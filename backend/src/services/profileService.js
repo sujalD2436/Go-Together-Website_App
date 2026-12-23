@@ -14,15 +14,18 @@ function httpError(message, status = 400) {
 const VALID_CHATTINESS = ['bla', 'blabla', 'blablabla'];
 const VALID_PREFS = ['yes', 'depends', 'no'];
 const VALID_GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'];
-const VALID_VEHICLE_TYPES = ['hatchback', 'sedan', 'suv', 'mpv', 'ev', 'luxury'];
+const VALID_VEHICLE_TYPES = ['hatchback', 'sedan', 'suv', 'mpv', 'ev', 'luxury', 'motorcycle', 'scooter'];
 
 async function getMyFullProfile(userId) {
-  const [users] = await db.execute(`SELECT ${USER_AUTH_COLS}, gov_id_type, gov_id_number_masked, gov_id_review_notes FROM users WHERE id = ?`, [userId]);
+  const [users] = await db.execute(`SELECT ${USER_AUTH_COLS}, gov_id_type, gov_id_number_masked, gov_id_review_notes,
+    bio, avatar_url, gender, chattiness, pref_music, pref_smoking, pref_pets FROM users WHERE id = ?`, [userId]);
   if (!users.length) throw httpError('User not found', 404);
   const u = users[0];
 
   const [driverRows] = await db.execute(
     `SELECT id, phone, license_number, license_expiry, license_doc_url, vehicle_make, vehicle_model, vehicle_plate,
+            (SELECT v.vehicle_type FROM vehicles v WHERE v.user_id = driver_profiles.user_id
+             AND v.license_plate = driver_profiles.vehicle_plate LIMIT 1) AS vehicle_type,
             document_notes, verification_status, review_notes, reviewed_at, created_at
      FROM driver_profiles WHERE user_id = ?`,
     [userId]
@@ -34,6 +37,8 @@ async function getMyFullProfile(userId) {
   return {
     user: {
       ...sanitizeUser(u),
+      bio: u.bio, avatar_url: u.avatar_url, gender: u.gender, chattiness: u.chattiness,
+      pref_music: u.pref_music, pref_smoking: u.pref_smoking, pref_pets: u.pref_pets,
       date_of_birth: u.date_of_birth || null,
       gov_id_type: u.gov_id_type || null,
       gov_id_number_masked: u.gov_id_number_masked || null,
@@ -204,14 +209,19 @@ async function submitGovId(userId, { govIdType, govIdNumber, docUrl }) {
 async function getDriverProfile(userId) {
   const [rows] = await db.execute(
     `SELECT id, phone, license_number, license_expiry, license_doc_url, vehicle_make, vehicle_model, vehicle_plate,
-            document_notes, verification_status, review_notes, reviewed_at, created_at
+            document_notes, verification_status, review_notes, reviewed_at, created_at,
+            (SELECT vehicle_type FROM vehicles WHERE user_id = driver_profiles.user_id AND license_plate = driver_profiles.vehicle_plate LIMIT 1) AS vehicle_type
      FROM driver_profiles WHERE user_id = ?`,
     [userId]
   );
-  return rows[0] || null;
+  if (!rows.length) return null;
+  const { listMedia } = require('./vehicleMediaService');
+  return { ...rows[0], media: await listMedia(db, userId) };
 }
 
 async function saveDriverProfile(userId, payload) {
+  const { parseMedia, replaceMedia } = require('./vehicleMediaService');
+  const media = parseMedia(payload?.media);
   const {
     phone,
     licenseNumber,
@@ -220,16 +230,19 @@ async function saveDriverProfile(userId, payload) {
     vehicleMake,
     vehicleModel,
     vehiclePlate,
+    vehicleType = 'sedan',
     documentNotes,
   } = payload || {};
 
   if (phone && !str(phone, 30)) throw httpError('Invalid phone');
+  if (!VALID_VEHICLE_TYPES.includes(vehicleType)) throw httpError('Invalid vehicle type');
   if (!str(licenseNumber, 100)) throw httpError('Driving licence number is required');
   if (licenseExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(licenseExpiry)) {
     throw httpError('Licence expiry must be YYYY-MM-DD');
   }
 
-  await db.execute(
+  await db.withTransaction(async conn => {
+    await conn.execute(
     `INSERT INTO driver_profiles
        (user_id, phone, license_number, license_expiry, license_doc_url, vehicle_make, vehicle_model, vehicle_plate, document_notes, verification_status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
@@ -257,19 +270,25 @@ async function saveDriverProfile(userId, payload) {
       optStr(vehiclePlate, 40),
       optStr(documentNotes, 1000),
     ]
-  );
+    );
+    await replaceMedia(conn, userId, media);
+  });
 
   // Also ensure a garage vehicle entry exists if vehicle info was supplied and user has no vehicles yet
   if (str(vehicleMake, 100) && str(vehicleModel, 100) && str(vehiclePlate, 40)) {
     const existing = await listVehicles(userId);
-    if (!existing.length) {
+    const matching = existing.find(v => v.license_plate === vehiclePlate.trim().toUpperCase());
+    const twoWheeler = ['motorcycle', 'scooter'].includes(vehicleType);
+    if (matching) {
+      await updateVehicle(userId, matching.id, { vehicleType, seatsCapacity: twoWheeler ? 1 : Math.max(2, matching.seats_capacity) });
+    } else {
       await createVehicle(userId, {
         make: vehicleMake,
         model: vehicleModel,
         licensePlate: vehiclePlate,
         color: 'Silver',
-        vehicleType: 'sedan',
-        seatsCapacity: 4,
+        vehicleType,
+        seatsCapacity: twoWheeler ? 1 : 4,
         comfortFeatures: ['AC'],
         isDefault: true,
       });
@@ -321,6 +340,7 @@ async function createVehicle(userId, payload) {
     throw httpError('Invalid vehicle type');
   }
   const seats = Number(seatsCapacity);
+  if (['motorcycle', 'scooter'].includes(vehicleType) && seats !== 1) throw httpError('Two-wheelers have one passenger seat');
   if (!Number.isInteger(seats) || seats < 1 || seats > 8) {
     throw httpError('Seats capacity must be between 1 and 8');
   }
@@ -373,6 +393,10 @@ async function updateVehicle(userId, vehicleId, payload) {
     throw httpError('Vehicle make, model, and license plate are required');
   }
   if (!VALID_VEHICLE_TYPES.includes(vehicleType)) throw httpError('Invalid vehicle type');
+  if (!Number.isInteger(seatsCapacity) || seatsCapacity < 1 || seatsCapacity > 8 ||
+      (['motorcycle', 'scooter'].includes(vehicleType) && seatsCapacity !== 1)) {
+    throw httpError('Invalid passenger capacity for this vehicle');
+  }
 
   return db.withTransaction(async (conn) => {
     if (isDefault) {

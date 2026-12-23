@@ -1,4 +1,7 @@
-export const API_BASE = window.GOTOGETHER_API_BASE || 'http://localhost:4000/api';
+export const API_BASE = window.GOTOGETHER_API_BASE || (
+  ['localhost', '127.0.0.1'].includes(window.location.hostname) && window.location.port === '8080'
+    ? 'http://localhost:4000/api' : `${window.location.origin}/api`
+);
 
 /** @param {string} id @returns {any} */
 export const $ = (id) => document.getElementById(id);
@@ -84,7 +87,7 @@ export async function api(path, options = {}) {
   try {
     response = await fetch(`${API_BASE}${path}`, { ...options, headers });
   } catch {
-    const error = new Error('Could not connect to GoTogether API on port 4000.');
+    const error = new Error('Could not connect to GoTogether. Please check your connection and try again.');
     error.networkError = true;
     throw error;
   }

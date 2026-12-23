@@ -2,6 +2,9 @@
 // progressively split into the modules in this directory.
 import '../app.js?v=20261215';
 import { attachAutocomplete } from './map.js';
+import { initHeroSlideshow } from './slideshow.js';
+
+initHeroSlideshow();
 
 function copySelectedPlace(input, place) {
   const otherForm = /** @type {HTMLFormElement | null} */ (document.getElementById(input.form?.id === 'searchForm' ? 'quickSearchForm' : 'searchForm'));

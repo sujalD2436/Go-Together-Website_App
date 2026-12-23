@@ -9,9 +9,10 @@ const PLATFORM_FEE_RATE = 0.10; // 10% service fee
 const MIN_PLATFORM_FEE = 15;
 const MAX_PLATFORM_FEE = 180;
 
-function estimatePricing(distanceKm) {
+function estimatePricing(distanceKm, vehicleCategory = 'four_wheeler') {
   const km = Math.max(10, Number(distanceKm || 50));
-  const rawRecommended = km * BASE_RATE_PER_KM;
+  const rate = vehicleCategory === 'two_wheeler' ? 1.2 : BASE_RATE_PER_KM;
+  const rawRecommended = km * rate;
   const recommendedPrice = Math.max(MIN_SEAT_PRICE, Math.round(rawRecommended / 10) * 10);
   const minPrice = Math.max(MIN_SEAT_PRICE, Math.round((recommendedPrice * 0.5) / 5) * 5);
   const maxPrice = Math.max(minPrice + 50, Math.round((recommendedPrice * 1.65) / 10) * 10);

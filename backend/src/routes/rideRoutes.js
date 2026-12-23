@@ -13,7 +13,7 @@ const router = express.Router();
 
 router.get('/pricing-estimate', asyncRoute(async (req, res) => {
   const distanceKm = Number(req.query.distanceKm || 50);
-  res.json({ pricing: estimatePricing(distanceKm) });
+  res.json({ pricing: estimatePricing(distanceKm, req.query.vehicleCategory) });
 }));
 
 router.post('/route-preview', asyncRoute(async (req, res) => {

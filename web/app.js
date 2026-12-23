@@ -1,4 +1,4 @@
-const API_BASE = window.GOTOGETHER_API_BASE || 'http://localhost:4000/api';
+import { API_BASE } from './js/state.js';
 /** @param {string} id @returns {any} */
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -19,6 +19,60 @@ let driverVerified = false;
 let trackRefreshTimer = null;
 let oauthConfig = { googleClientId: '', appleClientId: '', sandboxEnabled: false };
 let oauthConfigLoaded = false;
+const mediaCategories = ['front', 'rear', 'side', 'interior', 'condition', 'extra'];
+
+function initMediaFields() {
+  const labels = {front:'Front', rear:'Rear', side:'Side', interior:'Interior or seat', condition:'Condition', extra:'Additional view (optional)'};
+  $('mediaFields').innerHTML = mediaCategories.map(category => `<div class="media-row">
+    <label class="form-field">${labels[category]} link<input type="url" name="mediaUrl_${category}" placeholder="https://…" ${category === 'extra' ? '' : 'required'}></label>
+    <label class="form-field">Format<select name="mediaKind_${category}"><option value="photo">Photo</option><option value="video">Video</option></select></label>
+  </div>`).join('');
+}
+
+async function loadPlans() {
+  $('plansContent').innerHTML = '<div class="loading-card">Loading membership options…</div>';
+  try {
+    const data = await api(user ? '/subscriptions/my' : '/subscriptions/plans');
+    const pending = (data.requests || []).some(request => request.status === 'pending');
+    const summary = user
+      ? `<p class="muted">${Number(data.remaining)} free rides remaining of ${Number(data.freeLimit)}. ${data.activeUntil ? 'Membership active until ' + esc(fmtDate(data.activeUntil, {time:false})) + '.' : 'No active membership.'}</p>`
+      : `<p class="muted">The first ${Number(data.freeLimit)} rides are free. Sign in to view your allowance.</p>`;
+    $('plansContent').innerHTML = `<section class="panel-card">${summary}<p class="muted">Membership covers ride access. Ride fares are still paid directly to the driver.</p></section>
+      <div class="plan-grid">${(data.plans || []).map(plan => `<article class="panel-card"><h2>${Number(plan.months)} month${Number(plan.months) === 1 ? '' : 's'}</h2>
+      <p>${plan.price == null ? 'Price available on request' : money(plan.price)}</p>
+      <button class="button button-primary" data-plan-request="${Number(plan.months)}" ${pending ? 'disabled' : ''}>${pending ? 'Request under review' : 'Request membership'}</button></article>`).join('')}</div>
+      ${(data.requests || []).length ? '<section class="panel-card"><h2>Request history</h2>' + data.requests.map(r => `<p>${Number(r.months)} months · ${esc(r.status)}</p>`).join('') + '</section>' : ''}`;
+  } catch (error) {
+    $('plansContent').innerHTML = `<div class="empty-state"><p>${esc(error.message)}</p><button class="button button-outline" id="retryPlans">Try again</button></div>`;
+  }
+}
+
+async function requestPlan(months) {
+  if (!user) { showScreen('auth'); notify('Sign in to request membership.'); return; }
+  try {
+    await api('/subscriptions/requests', {method:'POST', body:JSON.stringify({months})});
+    notify('Membership request sent for review.', 'success');
+    await loadPlans();
+  } catch (error) { notify(error.message, 'error'); }
+}
+
+async function loadPlanQueue() {
+  $('planQueue').textContent = 'Loading requests…';
+  try {
+    const data = await api('/subscriptions/requests');
+    $('planQueue').innerHTML = (data.requests || []).map(r => `<article class="admin-queue-row"><div><b>${esc(r.name)}</b><small>${Number(r.months)} months · ${r.quoted_price == null ? 'No price set' : money(r.quoted_price)}</small></div>
+      <div class="admin-driver-actions"><button class="button button-primary button-small" data-plan-decision="approved" data-id="${Number(r.id)}">Grant complimentary access</button>
+      <button class="button button-outline button-small" data-plan-decision="declined" data-id="${Number(r.id)}">Decline</button></div></article>`).join('') || '<p class="muted">No pending membership requests.</p>';
+  } catch (error) { $('planQueue').textContent = error.message; }
+}
+
+async function decidePlan(id, decision) {
+  try {
+    await api('/subscriptions/requests/' + Number(id) + '/decision', {method:'POST', body:JSON.stringify({decision})});
+    notify('Membership request updated.', 'success');
+    await loadPlanQueue();
+  } catch (error) { notify(error.message, 'error'); }
+}
 
 function fmtDate(value, options = {}) {
   const date = new Date(value);
@@ -35,7 +89,7 @@ async function api(path, options = {}) {
   try {
     response = await fetch(`${API_BASE}${path}`, {...options, headers});
   } catch {
-    const error = new Error('Could not connect to GoTogether. Make sure the API is running on port 4000.');
+    const error = new Error('Could not connect to GoTogether. Please check your connection and try again.');
     error.networkError = true;
     throw error;
   }
@@ -75,15 +129,17 @@ function setNavState(screen) {
 
 function showScreen(screen) {
   if (!$( `screen-${screen}` )) screen = 'home';
+  if (screen !== 'trips' && locationWatch) stopLocationSharing();
   if (screen !== 'track' && trackRefreshTimer) { clearTimeout(trackRefreshTimer); trackRefreshTimer = null; }
   document.querySelectorAll('.screen').forEach(section => section.classList.toggle('active', section.id === `screen-${screen}`));
   setNavState(screen);
   window.scrollTo({top:0, behavior:'smooth'});
-  if (screen === 'profile') renderProfile();
+  if (screen === 'profile') { renderProfile(); loadProfileEditor(); }
+  if (screen === 'plans') loadPlans();
   if (screen === 'trips') loadTrips();
   if (screen === 'offer') loadDriverProfile();
   if (screen === 'track') loadTrackFromLocation();
-  if (screen === 'admin' && user?.role === 'admin') loadAdmin();
+  if (screen === 'admin' && user?.role === 'admin') { loadAdmin(); loadPlanQueue(); }
   if (screen === 'admin' && user?.role !== 'admin') {
     showScreen('auth');
     notify('Please log in with an administrator account to open this area.');
@@ -93,7 +149,7 @@ function showScreen(screen) {
 function syncSearchForms(source) {
   const target = source.id === 'searchForm' ? $('quickSearchForm') : $('searchForm');
   const data = new FormData(source);
-  ['origin','destination','date','seats'].forEach(key => {
+  ['origin','destination','date','seats','vehicleCategory'].forEach(key => {
     if (target.elements[key]) {
       target.elements[key].value = data.get(key) || (key === 'seats' ? '1' : '');
       if (source.elements[key]?.dataset.lat && source.elements[key]?.dataset.lng) {
@@ -110,7 +166,7 @@ function syncSearchForms(source) {
 function formQuery(form) {
   const data = new FormData(form);
   const query = new URLSearchParams();
-  ['origin','destination','date','seats'].forEach(key => { if (data.get(key)) query.set(key, String(data.get(key))); });
+  ['origin','destination','date','seats','vehicleCategory'].forEach(key => { if (data.get(key)) query.set(key, String(data.get(key))); });
   const coordinateParams = { origin: ['originLat', 'originLng'], destination: ['destLat', 'destLng'] };
   Object.entries(coordinateParams).forEach(([fieldName, [latParam, lngParam]]) => {
     const field = form.elements[fieldName];
@@ -181,10 +237,26 @@ function renderRideDetails(ride) {
       <div class="detail-section"><div class="driver-profile"><span class="avatar avatar-large">${esc((ride.driver_name || 'G').trim().charAt(0).toUpperCase())}</span><div><small>YOUR DRIVER</small><h2>${esc(ride.driver_name || 'GoTogether driver')}</h2><span class="${verificationClass}">${verificationLabel}</span></div></div></div>
       <div class="detail-section"><p class="eyebrow">THE DETAILS</p><div class="detail-facts"><div><span>⌑</span><b>${available} seats available</b></div><div><span>↗</span><b>Meet at an agreed pickup point</b></div><div><span>♡</span><b>A little company for the road</b></div></div><p class="ride-notes">${esc(ride.notes || 'No extra notes from the driver. Send a booking request to join this shared journey.')}</p><button class="button button-outline button-small" data-action="report" data-ride-id="${Number(ride.id)}" data-user-id="${Number(ride.driver_id)}">Report this ride or driver</button></div>
     </div>
-    <aside class="booking-card"><p class="eyebrow">MAKE IT YOUR PLAN</p><div class="booking-price"><strong>${money(ride.price_per_seat)}</strong><span>per seat</span></div><div class="booking-available">${available} ${available === 1 ? 'seat' : 'seats'} still available</div><form id="bookForm" class="stack-form"><label class="form-field">Seats<select name="seats" ${available < 1 ? 'disabled' : ''}>${options || '<option value="0">No seats available</option>'}</select></label><label class="form-field">Pay your way<select name="paymentMethod"><option value="cash">Cash to the driver</option><option value="direct">Direct payment</option></select></label><div class="booking-total"><span>Total for your seats</span><strong id="bookingTotal">${money(ride.price_per_seat)}</strong></div><button class="button button-primary button-wide" type="submit" ${available < 1 ? 'disabled' : ''}>${available ? 'Book this ride' : 'Fully booked'} <span>→</span></button></form><p class="payment-note">Payment is arranged directly with your driver. GoTogether doesn’t process payments.</p></aside>
+    <aside class="booking-card"><p class="eyebrow">MAKE IT YOUR PLAN</p><div class="booking-price"><strong>${money(ride.price_per_seat)}</strong><span>per seat</span></div><div class="booking-available">${available} ${available === 1 ? 'seat' : 'seats'} still available</div><form id="bookForm" class="stack-form"><label class="form-field">Seats<select name="seats" ${available < 1 ? 'disabled' : ''}>${options || '<option value="0">No seats available</option>'}</select></label><label class="form-field">Who is travelling?<select name="bookingFor"><option value="self">Myself</option><option value="other">Someone else</option></select></label><div class="stack-form" id="recipientFields" hidden><label class="form-field">Traveller name<input name="recipientName" maxlength="120" disabled></label><label class="form-field">Traveller email or phone<input name="recipientContact" maxlength="190" disabled></label><p class="muted">With their permission, enter contact details for the driver. You can view and share the trip link from Trips.</p></div><label class="form-field">Offer per seat (optional)<input name="offeredPrice" type="number" min="${Math.max(30, Math.ceil(Number(ride.price_per_seat) * 0.8))}" max="${Math.floor(Number(ride.price_per_seat) * 1.2)}" step="0.01" placeholder="Listed price"></label><label class="form-field">Optional driver tip (₹)<input name="tipAmount" type="number" min="0" max="500" step="0.01" placeholder="0"></label><p class="muted">Offers and tips require driver approval. Pay the driver in cash.</p><div class="booking-total"><span>Total for your seats</span><strong id="bookingTotal">${money(ride.price_per_seat)}</strong></div><button class="button button-primary button-wide" type="submit" ${available < 1 ? 'disabled' : ''}>${available ? 'Book this ride' : 'Fully booked'} <span>→</span></button></form><p class="payment-note">Payment is arranged directly with your driver. GoTogether doesn’t process payments.</p></aside>
   </div>`;
   const form = $('bookForm');
-  form.elements.seats.addEventListener('change', () => $('bookingTotal').textContent = money(Number(ride.price_per_seat) * Number(form.elements.seats.value)));
+  form.elements.bookingFor.addEventListener('change', () => {
+    const other = form.elements.bookingFor.value === 'other';
+    $('recipientFields').hidden = !other;
+    ['recipientName', 'recipientContact'].forEach(name => {
+      form.elements[name].disabled = !other;
+      form.elements[name].required = other;
+    });
+  });
+  const updateTotal = () => {
+    const unit = Number(form.elements.offeredPrice.value || ride.price_per_seat);
+    const subtotal = unit * Number(form.elements.seats.value);
+    const tip = Number(form.elements.tipAmount.value || 0);
+    form.elements.tipAmount.max = String(Math.min(500, subtotal * 0.5));
+    $('bookingTotal').textContent = money(subtotal + tip);
+  };
+  form.addEventListener('input', updateTotal);
+  updateTotal();
   form.addEventListener('submit', bookCurrentRide);
 }
 
@@ -207,7 +279,7 @@ function openReviewForm(bookingId, isDriver) {
 
 function openReportForm(rideId, reportedUserId) {
   if (!user) { showScreen('auth'); notify('Log in to send a safety report.'); return; }
-  showModal('Report a safety concern', `<p class="muted">Reports go to the GoTogether Trust &amp; Safety team. Include only details that help us investigate.</p><form id="reportForm" class="stack-form" data-ride-id="${Number(rideId) || ''}" data-user-id="${Number(reportedUserId) || ''}"><label class="form-field">Reason<select name="category" required><option value="safety">Safety concern</option><option value="no_show">No-show</option><option value="pricing_abuse">Pricing abuse</option><option value="harassment">Harassment</option><option value="fake_profile">Fake profile</option><option value="other">Other</option></select></label><label class="form-field">What happened?<textarea name="description" maxlength="2000" rows="5" required placeholder="Describe the concern"></textarea></label><button class="button button-primary button-wide" type="submit">Send report</button></form>`);
+  showModal('Report a safety concern', `<p class="muted">Reports go to the GoTogether Trust &amp; Safety team. Include only details that help us investigate.</p><form id="reportForm" class="stack-form" data-ride-id="${Number(rideId) || ''}" data-user-id="${Number(reportedUserId) || ''}"><label class="form-field">Reason<select name="category" required><option value="safety">Safety concern</option><option value="no_show">No-show</option><option value="pricing_abuse">Pricing abuse</option><option value="harassment">Harassment</option><option value="fake_profile">Fake profile</option><option value="spam">Spam</option><option value="repeated_cancellation">Repeated booking cancellations</option><option value="malicious_content">Malicious content</option><option value="other">Other</option></select></label><label class="form-field">What happened?<textarea name="description" maxlength="2000" rows="5" required placeholder="Describe the concern"></textarea></label><button class="button button-primary button-wide" type="submit">Send report</button></form>`);
 }
 
 async function loadTrackFromLocation() {
@@ -227,8 +299,10 @@ async function loadPublicTrack(shareToken) {
     if (!response.ok) throw new Error(data.error || 'This tracking link is unavailable.');
     const trip = data.trip;
     const hasLocation = trip.current_lat != null && trip.current_lng != null;
+    const observed = new Date(trip.location_observed_at || trip.last_location_at).getTime();
+    const locationFresh = Number.isFinite(observed) && Date.now() - observed < 90000;
     const statusText = trip.status === 'in_progress' ? 'Journey in progress' : trip.status === 'completed' ? 'Journey completed' : 'Journey is scheduled';
-    $('trackContent').innerHTML = `<div class="track-card panel-card"><p class="eyebrow">LIVE TRIP SHARING</p><h1>${esc(statusText)}</h1><p class="track-route">${esc(trip.origin)} <span>→</span> ${esc(trip.destination)}</p><div class="track-driver"><span class="avatar avatar-large">${esc((trip.driver_name || 'G').trim().charAt(0).toUpperCase())}</span><div><b>${esc(trip.driver_name || 'GoTogether driver')}</b><small>${esc([trip.vehicle_make, trip.vehicle_model, trip.vehicle_plate].filter(Boolean).join(' · ') || 'Vehicle details unavailable')}</small></div></div>${hasLocation ? `<div id="trackMap" class="map-box map-box-tall" aria-label="Driver's latest shared location"></div><p class="muted">Last location update: ${esc(fmtDate(trip.last_location_at))}</p>` : '<div class="track-location-empty">The driver has not shared a live location yet.</div>'}<p class="track-safety">This read-only page shows trip details and the driver’s latest shared location.</p></div>`;
+    $('trackContent').innerHTML = `<div class="track-card panel-card"><p class="eyebrow">LIVE TRIP SHARING</p><h1>${esc(statusText)}</h1><p class="track-route">${esc(trip.origin)} <span>→</span> ${esc(trip.destination)}</p><div class="track-driver"><span class="avatar avatar-large">${esc((trip.driver_name || 'G').trim().charAt(0).toUpperCase())}</span><div><b>${esc(trip.driver_name || 'GoTogether driver')}</b><small>${esc([trip.vehicle_make, trip.vehicle_model, trip.vehicle_plate].filter(Boolean).join(' · ') || 'Vehicle details unavailable')}</small></div></div>${hasLocation ? `<div id="trackMap" class="map-box map-box-tall" aria-label="Driver's latest shared location"></div><p class="muted">${locationFresh ? 'Current location' : 'Last known location'} · ${esc(fmtDate(trip.location_observed_at || trip.last_location_at))}${trip.current_accuracy_m != null ? ` · accuracy ±${Math.round(trip.current_accuracy_m)} m` : ''}</p>` : '<div class="track-location-empty">The driver has not shared a live location yet.</div>'}<p class="track-safety">This read-only page shows trip details and the driver’s latest shared location.</p></div>`;
     if (hasLocation && window.L) {
       const point = [Number(trip.current_lat), Number(trip.current_lng)];
       const map = window.L.map('trackMap').setView(point, 12);
@@ -241,16 +315,61 @@ async function loadPublicTrack(shareToken) {
   }
 }
 
-async function shareCurrentLocation(rideId) {
-  if (!navigator.geolocation) { notify('Location sharing is unavailable in this browser.', 'error'); return; }
-  notify('Getting your current location…');
-  navigator.geolocation.getCurrentPosition(async position => {
-    try {
-      await api(`/safety/track/${Number(rideId)}/location`, {method:'POST', body:JSON.stringify({lat:position.coords.latitude, lng:position.coords.longitude})});
-      notify('Your live trip location was shared.', 'success');
-    } catch (error) { notify(error.message, 'error'); }
-  }, error => notify(error.message || 'Could not read your current location.', 'error'), { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 });
+let locationWatch = null;
+
+function stopLocationSharing() {
+  if (!locationWatch) return;
+  navigator.geolocation.clearWatch(locationWatch.id);
+  window.clearInterval(locationWatch.timer);
+  locationWatch = null;
+  document.querySelectorAll('[data-action="share-location"]').forEach(button => {
+    button.textContent = 'Share my location';
+  });
+  notify('Location sharing stopped.');
 }
+
+function shareCurrentLocation(rideId) {
+  if (locationWatch?.rideId === Number(rideId)) { stopLocationSharing(); return; }
+  if (!navigator.geolocation) { notify('Location sharing is unavailable in this browser.', 'error'); return; }
+  if (locationWatch) stopLocationSharing();
+  const session = { rideId: Number(rideId), id: 0, timer: 0, position: null, busy: false, lastSent: 0, lastError: 0 };
+  locationWatch = session;
+  async function publish() {
+    if (locationWatch !== session || !session.position || session.busy || Date.now() - session.lastSent < 12000) return;
+    const position = session.position;
+    if (Date.now() - position.timestamp > 60000) return;
+    session.busy = true;
+    try {
+      await api('/safety/track/' + session.rideId + '/location', {method:'POST', body:JSON.stringify({
+        lat: position.coords.latitude, lng: position.coords.longitude,
+        accuracy: position.coords.accuracy, observedAt: new Date(position.timestamp).toISOString(),
+      })});
+      session.lastSent = Date.now();
+      document.querySelectorAll('[data-action="share-location"]').forEach(button => {
+        if (Number(button.getAttribute('data-ride-id')) === session.rideId) button.textContent = 'Stop sharing location';
+      });
+    } catch (error) {
+      if (Date.now() - session.lastError > 30000) { notify(error.message || 'Location could not be shared. Retrying.', 'error'); session.lastError = Date.now(); }
+    } finally { session.busy = false; }
+  }
+  notify('Allow location access to share your position for this trip.');
+  session.id = navigator.geolocation.watchPosition(position => {
+    session.position = position;
+    publish();
+  }, error => {
+    if (error.code === 1) { stopLocationSharing(); notify('Location permission was denied.', 'error'); }
+    else if (Date.now() - session.lastError > 30000) { notify('Waiting for a current location.', 'error'); session.lastError = Date.now(); }
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  session.timer = window.setInterval(publish, 15000);
+}
+
+window.addEventListener('pagehide', () => {
+  if (locationWatch) {
+    navigator.geolocation.clearWatch(locationWatch.id);
+    window.clearInterval(locationWatch.timer);
+    locationWatch = null;
+  }
+});
 
 async function bookCurrentRide(event) {
   event.preventDefault();
@@ -259,24 +378,40 @@ async function bookCurrentRide(event) {
   if (!currentRide) return;
   const form = new FormData(event.currentTarget);
   const seats = Number(form.get('seats'));
-  const paymentMethod = form.get('paymentMethod');
+  const bookingFor = String(form.get('bookingFor') || 'self');
   const submit = event.currentTarget.querySelector('[type="submit"]');
   submit.disabled = true;
   submit.innerHTML = 'Confirming…';
   try {
-    const result = await api('/bookings', {method:'POST', body:JSON.stringify({rideId:Number(currentRide.id), seats, paymentMethod})});
+    const result = await api('/bookings', {method:'POST', body:JSON.stringify({
+      rideId: Number(currentRide.id), seats, paymentMethod: 'cash', bookingFor,
+      offeredPricePerSeat: form.get('offeredPrice'), tipAmount: form.get('tipAmount'),
+      recipientName: form.get('recipientName'), recipientContact: form.get('recipientContact'),
+    })});
     showConfirmation(result, currentRide, seats);
   } catch (error) {
     notify(error.message, 'error');
     submit.disabled = false;
     submit.innerHTML = 'Book this ride <span>→</span>';
+    if (error.status === 402) showScreen('plans');
   }
 }
 
 function showConfirmation(result, ride, seats) {
   const total = result.totalPrice ?? Number(ride.price_per_seat) * seats;
-  $('confirmationContent').innerHTML = `<div class="confirmation-card"><div class="confirmation-check">✓</div><p class="eyebrow">ALL SET, ${esc((user?.name || 'TRAVELLER').split(' ')[0].toUpperCase())}</p><h1 id="confirmationTitle">You’re going<br><em>together.</em></h1><p class="confirmation-copy">Your seat is reserved. The journey feels closer already.</p><div class="confirmation-ticket"><div class="ticket-route"><div><small>FROM</small><b>${esc(ride.origin)}</b></div><span>→</span><div><small>TO</small><b>${esc(ride.destination)}</b></div></div><div class="ticket-divider"></div><div class="ticket-meta"><span>${esc(fmtDate(ride.departure_at))}</span><span>${seats} ${seats === 1 ? 'seat' : 'seats'} · ${money(total)}</span></div><div class="ticket-id">BOOKING #${Number(result.bookingId)}</div></div><p class="payment-note">Remember: payment is arranged directly with your driver.</p><div class="confirmation-actions"><button class="button button-primary" data-screen="trips">See my trips <span>→</span></button><button class="button button-outline" data-screen="home">Back to home</button></div></div>`;
+  $('confirmationContent').innerHTML = `<div class="confirmation-card"><div class="confirmation-check">✓</div><p class="eyebrow">${result.status === 'pending_approval' ? 'REQUEST SENT' : 'ALL SET'}, ${esc((user?.name || 'TRAVELLER').split(' ')[0].toUpperCase())}</p><h1 id="confirmationTitle">${result.status === 'pending_approval' ? 'Request sent.' : 'You’re going<br><em>together.</em>'}</h1><p class="confirmation-copy">${result.status === 'pending_approval' ? 'Your request is awaiting the driver’s response.' : 'Your seat is reserved. The journey feels closer already.'}</p><div class="confirmation-ticket"><div class="ticket-route"><div><small>FROM</small><b>${esc(ride.origin)}</b></div><span>→</span><div><small>TO</small><b>${esc(ride.destination)}</b></div></div><div class="ticket-divider"></div><div class="ticket-meta"><span>${esc(fmtDate(ride.departure_at))}</span><span>${seats} ${seats === 1 ? 'seat' : 'seats'} · ${money(total)}</span></div><div class="ticket-id">BOOKING #${Number(result.bookingId)}</div></div><p class="payment-note">Remember: payment is arranged directly with your driver.</p><div class="confirmation-actions"><button class="button button-primary" data-screen="trips">See my trips <span>→</span></button><button class="button button-outline" data-screen="home">Back to home</button></div></div>`;
   showScreen('confirmation');
+}
+
+async function respondToBookingRequest(id, action) {
+  if (!['accept', 'decline'].includes(action)) return;
+  try {
+    await api(`/bookings/${Number(id)}/respond`, {method: 'POST', body: JSON.stringify({action})});
+    notify(action === 'accept' ? 'Booking request accepted.' : 'Booking request declined.', 'success');
+    await loadTrips();
+  } catch (error) {
+    notify(error.message, 'error');
+  }
 }
 
 function emptyTripState() {
@@ -295,7 +430,7 @@ async function loadTrips() {
     if (user.role === 'driver') {
       const rides = await api('/rides/my');
       offeredTripItems = (rides.rides || []).flatMap(ride => (ride.bookings || [])
-        .filter(booking => ['confirmed', 'completed'].includes(booking.status))
+        .filter(booking => ['confirmed', 'completed', 'pending_approval'].includes(booking.status))
         .map(booking => ({
           ...booking, ride_id: ride.id, origin: booking.pickup_name || ride.origin,
           destination: booking.dropoff_name || ride.destination, departure_at: ride.departure_at,
@@ -337,9 +472,11 @@ function renderTrips() {
       ? `<a class="button button-outline button-small" href="${trackingUrl(item.live_share_token)}" target="_blank" rel="noopener">Live trip link</a>` : '';
     const reportAction = ['confirmed', 'completed'].includes(status)
       ? `<button class="button button-outline button-small" data-action="report" data-ride-id="${Number(item.ride_id || item.rideId || 0)}" data-user-id="${Number(isDriver ? item.passenger_id : item.driver_id || 0)}">Report a concern</button>` : '';
-    const driverActions = isDriver && item.ride_status !== 'completed'
+    const requestActions = isDriver && status === 'pending_approval'
+      ? `<button class="button button-primary button-small" data-action="booking-response" data-booking-id="${bookingId}" data-response="accept">Accept request</button><button class="button button-outline button-small" data-action="booking-response" data-booking-id="${bookingId}" data-response="decline">Decline</button>` : '';
+    const driverActions = isDriver && status === 'confirmed' && item.ride_status !== 'completed'
       ? `<button class="button button-outline button-small" data-action="ride-status" data-ride-id="${Number(item.ride_id)}" data-next="${item.ride_status === 'in_progress' ? 'complete' : 'start'}">${item.ride_status === 'in_progress' ? 'Complete ride' : 'Start ride'}</button><button class="button button-outline button-small" data-action="share-location" data-ride-id="${Number(item.ride_id)}">Share my location</button>` : '';
-    return `<article class="trip-card"><div class="trip-date-tile"><span>${esc(Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-IN',{month:'short'}).toUpperCase())}</span><b>${esc(Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-IN',{day:'2-digit'}))}</b><small>${esc(Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-IN',{weekday:'short'}))}</small></div><div class="trip-body"><div class="trip-header"><div><div class="trip-route-title">${esc(item.origin)} <span>→</span> ${esc(item.destination)}</div><div class="trip-date-text">${esc(fmtDate(item.departure_at))}</div></div><span class="status-pill ${status === 'confirmed' ? 'status-positive' : 'status-muted'}">${esc(status)}</span></div><div class="trip-footer"><span>${Number(item.seats)} ${Number(item.seats) === 1 ? 'seat' : 'seats'} · ${money(item.total_price)} · ${esc(item.payment_method || 'direct')}</span><span>${isDriver ? `Passenger ${esc(item.passenger_name || 'GoTogether member')}` : `Driver ${esc(item.driver_name || 'GoTogether member')}`}</span></div><div class="trip-actions">${reviewAction}${trackingAction}${reportAction}${driverActions}${status === 'confirmed' && !past && !isDriver ? `<button class="text-button cancel-button" data-action="cancel" data-booking-id="${bookingId}">Cancel booking</button>` : ''}</div></div></article>`;
+    return `<article class="trip-card"><div class="trip-date-tile"><span>${esc(Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-IN',{month:'short'}).toUpperCase())}</span><b>${esc(Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-IN',{day:'2-digit'}))}</b><small>${esc(Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-IN',{weekday:'short'}))}</small></div><div class="trip-body"><div class="trip-header"><div><div class="trip-route-title">${esc(item.origin)} <span>→</span> ${esc(item.destination)}</div><div class="trip-date-text">${esc(fmtDate(item.departure_at))}</div></div><span class="status-pill ${status === 'confirmed' ? 'status-positive' : 'status-muted'}">${esc(status)}</span></div><div class="trip-footer"><span>${Number(item.seats)} ${Number(item.seats) === 1 ? 'seat' : 'seats'} · ${money(item.total_price)} · ${esc(item.payment_method || 'direct')}</span><span>${isDriver ? `Passenger ${esc(item.passenger_name || 'GoTogether member')}` : `Driver ${esc(item.driver_name || 'GoTogether member')}`}</span></div>${isDriver && (Number(item.tip_amount) > 0 || item.offered_price_per_seat != null) ? `<p class="muted">Offer: ${item.offered_price_per_seat == null ? 'Listed price' : money(item.offered_price_per_seat) + ' per seat'} · Tip ${money(item.tip_amount)}</p>` : ''}${isDriver && item.booking_for === 'other' ? `<p class="muted">Traveller contact: ${esc(item.recipient_contact)}</p>` : ''}<div class="trip-actions">${reviewAction}${trackingAction}${reportAction}${requestActions}${driverActions}${status === 'confirmed' && !past && !isDriver ? `<button class="text-button cancel-button" data-action="cancel" data-booking-id="${bookingId}">Cancel booking</button>` : ''}</div></div></article>`;
   }).join('');
 }
 
@@ -351,6 +488,43 @@ function renderProfile() {
   const initial = (user.name || 'G').trim().charAt(0).toUpperCase();
   $('profileContent').innerHTML = `<div class="profile-layout"><section class="profile-card panel-card"><div class="profile-person"><span class="avatar avatar-large">${esc(initial)}</span><div><span class="status-pill status-positive">${esc(user.role)}</span><h2>${esc(user.name)}</h2><p>${esc(user.email)}</p></div></div><div class="profile-divider"></div><div class="profile-stat-row"><div><small>MEMBER SINCE</small><b>Your GoTogether journey</b></div><button class="text-button" id="logoutButton">Log out <span>↗</span></button></div></section><section class="profile-menu panel-card"><p class="eyebrow">YOUR TOOLS</p><button class="profile-menu-item" data-screen="trips"><span class="menu-icon">▣</span><span><b>My trips</b><small>Bookings and upcoming journeys</small></span><i>→</i></button><button class="profile-menu-item" data-screen="search"><span class="menu-icon">⌕</span><span><b>Find a ride</b><small>See where the road can take you</small></span><i>→</i></button>${user.role === 'driver' ? `<button class="profile-menu-item" data-screen="offer"><span class="menu-icon">↗</span><span><b>Driver tools</b><small>Profile, verification and ride publishing</small></span><i>→</i></button>` : ''}${user.role === 'admin' ? `<button class="profile-menu-item" data-screen="admin"><span class="menu-icon">⌘</span><span><b>Admin console</b><small>Manage drivers, rides and bookings</small></span><i>→</i></button>` : ''}<div class="settings-note"><b>Travel kindly.</b><span>Respect your co-travellers, confirm pickup details and arrange payment directly.</span></div></section></div>`;
   $('logoutButton').addEventListener('click', logout);
+}
+
+async function loadProfileEditor() {
+  const editor = $('profileEditor');
+  editor.hidden = true;
+  if (!user) return;
+  try {
+    const data = await api('/profile/me');
+    if (!user) return;
+    const form = $('profileEditForm');
+    const fields = {
+      name: 'name', bio: 'bio', avatarUrl: 'avatar_url', gender: 'gender',
+      dateOfBirth: 'date_of_birth', chattiness: 'chattiness',
+      prefMusic: 'pref_music', prefSmoking: 'pref_smoking', prefPets: 'pref_pets',
+    };
+    Object.entries(fields).forEach(([field, key]) => {
+      const value = data.user[key];
+      form.elements[field].value = field === 'dateOfBirth' ? String(value || '').slice(0, 10) : value || '';
+    });
+    editor.hidden = false;
+  } catch (error) { notify(error.message, 'error'); }
+}
+
+async function saveProfileEditor(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    const data = await api('/profile/me', { method: 'PUT', body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+    user = data.user;
+    localStorage.setItem('gt_user', JSON.stringify(user));
+    setAccount();
+    renderProfile();
+    notify('Profile saved to your account.', 'success');
+  } catch (error) { notify(error.message, 'error'); }
+  finally { submit.disabled = false; }
 }
 
 function logout() {
@@ -617,8 +791,13 @@ async function handleOAuthClick(provider) {
 function setDriverForm(profile) {
   const form = $('driverForm');
   if (profile) {
-    const fields = {phone:'phone',licenseNumber:'license_number',vehicleMake:'vehicle_make',vehicleModel:'vehicle_model',vehiclePlate:'vehicle_plate'};
+    const fields = {phone:'phone',licenseNumber:'license_number',vehicleMake:'vehicle_make',vehicleModel:'vehicle_model',vehiclePlate:'vehicle_plate',vehicleType:'vehicle_type'};
     Object.entries(fields).forEach(([field, key]) => { if (profile[key] != null) form.elements[field].value = profile[key]; });
+  }
+  for (const item of profile?.media || []) {
+    const url = form.elements['mediaUrl_' + item.category];
+    const kind = form.elements['mediaKind_' + item.category];
+    if (url && kind) { url.value = item.url; kind.value = item.kind; }
   }
   const state = profile?.verification_status || 'not submitted';
   driverVerified = state === 'verified';
@@ -646,7 +825,10 @@ async function loadDriverProfile() {
 async function submitDriverProfile(event) {
   event.preventDefault();
   if (user?.role !== 'driver') { notify('Log in with a driver account to submit a profile.', 'error'); return; }
-  const form = Object.fromEntries(new FormData(event.currentTarget));
+  const form = /** @type {any} */ (Object.fromEntries(new FormData(event.currentTarget)));
+  form.media = mediaCategories.filter(category => form['mediaUrl_' + category]).map(category => ({
+    category, kind: form['mediaKind_' + category], url: form['mediaUrl_' + category],
+  }));
   try {
     const result = await api('/drivers/profile', {method:'POST', body:JSON.stringify(form)});
     notify(result.message || 'Driver profile submitted for review.', 'success');
@@ -657,7 +839,8 @@ async function submitDriverProfile(event) {
 async function submitRide(event) {
   event.preventDefault();
   if (user?.role !== 'driver') { notify('Log in with a driver account to offer a ride.', 'error'); return; }
-  const formValues = Object.fromEntries(new FormData(event.currentTarget));
+  const form = event.currentTarget;
+  const formValues = Object.fromEntries(new FormData(form));
   const values = {
     ...formValues,
     departureAt: new Date(String(formValues.departureAt)).toISOString(),
@@ -667,7 +850,7 @@ async function submitRide(event) {
   try {
     const result = await api('/rides', {method:'POST', body:JSON.stringify(values)});
     notify(`Ride #${result.id} is published.`, 'success');
-    event.currentTarget.reset();
+    form.reset();
     setDateMinimums();
   } catch (error) { notify(error.message, 'error'); }
 }
@@ -714,7 +897,8 @@ function renderPromo(promo) {
 
 function renderAdminDriver(driver) {
   const name = `${driver.vehicle_make || ''} ${driver.vehicle_model || ''}`.trim() || 'Vehicle details not added';
-  return `<article class="admin-driver"><div class="avatar avatar-small">${esc((driver.name || 'G').trim().charAt(0).toUpperCase())}</div><div class="admin-driver-info"><b>${esc(driver.name)}</b><small>${esc(driver.email)}</small><p>${esc(name)} · ${esc(driver.vehicle_plate || 'Registration not added')}</p><small>Licence: ${esc(driver.license_number || 'Not provided')}</small></div><div class="admin-driver-actions"><button class="button button-primary button-small" data-action="verify" data-driver-id="${Number(driver.id)}" data-status="verified">Verify</button><button class="button button-outline button-small" data-action="verify" data-driver-id="${Number(driver.id)}" data-status="rejected">Reject</button></div></article>`;
+  const media = (driver.media || []).map(item => `<a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.category)} (${esc(item.kind)})</a>`).join(' · ');
+  return `<article class="admin-driver"><div class="avatar avatar-small">${esc((driver.name || 'G').trim().charAt(0).toUpperCase())}</div><div class="admin-driver-info"><b>${esc(driver.name)}</b><small>${esc(driver.email)}</small><p>${esc(name)} · ${esc(driver.vehicle_plate || 'Registration not added')}</p><small>Licence: ${esc(driver.license_number || 'Not provided')}</small><p>${media || 'No vehicle media submitted'}</p></div><div class="admin-driver-actions"><button class="button button-primary button-small" data-action="verify" data-driver-id="${Number(driver.id)}" data-status="verified">Verify</button><button class="button button-outline button-small" data-action="verify" data-driver-id="${Number(driver.id)}" data-status="rejected">Reject</button></div></article>`;
 }
 
 function verifyDriver(id, status) {
@@ -846,6 +1030,7 @@ document.addEventListener('click', event => {
     if (action === 'gov-id') { verifyGovId(actionButton.dataset.userId, actionButton.dataset.status); return; }
     if (action === 'resolve-report') { moderateReport(actionButton.dataset.reportId, actionButton.dataset.status); return; }
     if (action === 'promo-status') { changePromoStatus(actionButton.dataset.promoId, actionButton.dataset.active === 'true'); return; }
+    if (action === 'booking-response') { respondToBookingRequest(actionButton.dataset.bookingId, actionButton.dataset.response); return; }
     if (action === 'share-location') { shareCurrentLocation(actionButton.dataset.rideId); return; }
     if (action === 'ride-status') { changeRideStatus(actionButton.dataset.rideId, actionButton.dataset.next); return; }
   }
@@ -869,6 +1054,7 @@ document.addEventListener('click', event => {
 });
 
 $('headerAuth').addEventListener('click', () => showScreen(user ? 'profile' : 'auth'));
+$('profileEditForm').addEventListener('submit', saveProfileEditor);
 $('searchForm').addEventListener('submit', searchRides);
 $('quickSearchForm').addEventListener('submit', searchRides);
 $('editSearch').addEventListener('click', () => { showScreen('home'); $('searchForm').elements.origin.focus(); });
@@ -902,6 +1088,16 @@ document.querySelectorAll('[data-trip-filter]').forEach(button => button.addEven
   renderTrips();
 }));
 
+initMediaFields();
+$('plansContent').addEventListener('click', event => {
+  const button = event.target instanceof Element ? event.target.closest('[data-plan-request]') : null;
+  if (button) requestPlan(Number(button.getAttribute('data-plan-request')));
+  if (event.target instanceof Element && event.target.closest('#retryPlans')) loadPlans();
+});
+$('planQueue').addEventListener('click', event => {
+  const button = event.target instanceof Element ? event.target.closest('[data-plan-decision]') : null;
+  if (button) decidePlan(button.getAttribute('data-id'), button.getAttribute('data-plan-decision'));
+});
 setAuthMode('login');
 configureOAuthButtons();
 setAccount();

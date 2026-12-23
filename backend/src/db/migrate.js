@@ -30,6 +30,35 @@ async function addIndexIfMissing(table, indexName, sql) {
 }
 
 async function runMigrations() {
+  await db.query(`CREATE TABLE IF NOT EXISTS driver_vehicle_media (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    category ENUM('front','rear','side','interior','condition','extra') NOT NULL,
+    kind ENUM('photo','video') NOT NULL,
+    media_url VARCHAR(1000) NOT NULL,
+    UNIQUE KEY uq_driver_media_category (user_id, category),
+    CONSTRAINT fk_driver_media_user FOREIGN KEY (user_id) REFERENCES users(id)
+  )`);
+  await db.query(`CREATE TABLE IF NOT EXISTS subscription_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    months INT UNSIGNED NOT NULL,
+    quoted_price DECIMAL(10,2) NULL,
+    status ENUM('pending','approved','declined') NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_subscription_requests_user (user_id, status),
+    CONSTRAINT fk_subscription_request_user FOREIGN KEY (user_id) REFERENCES users(id)
+  )`);
+  await db.query(`CREATE TABLE IF NOT EXISTS subscriptions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    request_id BIGINT UNSIGNED NOT NULL UNIQUE,
+    starts_at DATETIME NOT NULL,
+    ends_at DATETIME NOT NULL,
+    INDEX idx_subscriptions_user (user_id, ends_at),
+    CONSTRAINT fk_subscription_user FOREIGN KEY (user_id) REFERENCES users(id),
+    CONSTRAINT fk_subscription_request FOREIGN KEY (request_id) REFERENCES subscription_requests(id)
+  )`);
   // 1. Ensure new tables exist
   await db.query(`
     CREATE TABLE IF NOT EXISTS otp_codes (
@@ -251,6 +280,8 @@ async function runMigrations() {
   `);
 
   // 2. Alter existing tables safely
+  await db.query("ALTER TABLE reports MODIFY COLUMN category ENUM('safety','no_show','pricing_abuse','harassment','fake_profile','spam','repeated_cancellation','malicious_content','other') NOT NULL DEFAULT 'other'");
+  await db.query("ALTER TABLE vehicles MODIFY COLUMN vehicle_type ENUM('hatchback','sedan','suv','mpv','ev','luxury','motorcycle','scooter') NOT NULL DEFAULT 'sedan'");
   await db.query(`ALTER TABLE users MODIFY COLUMN email VARCHAR(190) NULL`);
   await db.query(`ALTER TABLE users MODIFY COLUMN password_hash VARCHAR(255) NULL`);
   await addColumnIfMissing('users', 'phone', 'VARCHAR(30) NULL UNIQUE AFTER email');
@@ -305,6 +336,8 @@ async function runMigrations() {
   await addColumnIfMissing('rides', 'current_lat', 'DECIMAL(10,7) NULL AFTER live_share_token');
   await addColumnIfMissing('rides', 'current_lng', 'DECIMAL(10,7) NULL AFTER current_lat');
   await addColumnIfMissing('rides', 'last_location_at', 'DATETIME NULL AFTER current_lng');
+  await addColumnIfMissing('rides', 'current_accuracy_m', 'DECIMAL(10,2) NULL AFTER last_location_at');
+  await addColumnIfMissing('rides', 'location_observed_at', 'DATETIME NULL AFTER current_accuracy_m');
   await addColumnIfMissing('rides', 'started_at', 'DATETIME NULL AFTER last_location_at');
   await addColumnIfMissing('rides', 'completed_at', 'DATETIME NULL AFTER started_at');
   await db.query(`ALTER TABLE rides MODIFY COLUMN status ENUM('published','in_progress','cancelled','completed') NOT NULL DEFAULT 'published'`);
@@ -314,6 +347,11 @@ async function runMigrations() {
   await addColumnIfMissing('bookings', 'pickup_name', 'VARCHAR(180) NULL AFTER dropoff_stop_order');
   await addColumnIfMissing('bookings', 'dropoff_name', 'VARCHAR(180) NULL AFTER pickup_name');
   await addColumnIfMissing('bookings', 'seat_price_subtotal', 'DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER seats');
+  await addColumnIfMissing('bookings', 'booking_for', "ENUM('self','other') NOT NULL DEFAULT 'self' AFTER passenger_id");
+  await addColumnIfMissing('bookings', 'recipient_name', 'VARCHAR(120) NULL AFTER booking_for');
+  await addColumnIfMissing('bookings', 'recipient_contact', 'VARCHAR(190) NULL AFTER recipient_name');
+  await addColumnIfMissing('bookings', 'offered_price_per_seat', 'DECIMAL(10,2) NULL AFTER recipient_contact');
+  await addColumnIfMissing('bookings', 'tip_amount', 'DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER offered_price_per_seat');
   await addColumnIfMissing('bookings', 'service_fee', 'DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER seat_price_subtotal');
   await addColumnIfMissing('bookings', 'discount_amount', 'DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER service_fee');
   await addColumnIfMissing('bookings', 'promo_code', 'VARCHAR(40) NULL AFTER discount_amount');
@@ -327,29 +365,23 @@ async function runMigrations() {
   await db.query(`ALTER TABLE bookings MODIFY COLUMN payment_status ENUM('unpaid','escrow_held','paid','released','refunded','partially_refunded','not_applicable') NOT NULL DEFAULT 'unpaid'`);
   await db.query(`ALTER TABLE bookings MODIFY COLUMN status ENUM('pending_approval','confirmed','declined','expired','cancelled','completed') NOT NULL DEFAULT 'confirmed'`);
 
-  // 3. Seed default promo codes if empty
-  const [[promoCount]] = await db.query('SELECT COUNT(*) AS c FROM promo_codes');
-  if (promoCount.c === 0) {
-    await db.query(
-      `INSERT INTO promo_codes (code, discount_type, discount_value, max_discount, min_order, usage_limit, is_active) VALUES
-       ('WELCOME10', 'percent', 10.00, 100.00, 150.00, 500, TRUE),
-       ('CARPOOL50', 'fixed', 50.00, 50.00, 250.00, 500, TRUE)`
-    );
-  }
-
-  // 4. Backfill ride_stops for legacy rides that don't have stops yet
+  // Backfill ride_stops for legacy rides that don't have stops yet
   const [legacyRides] = await db.query(`
-    SELECT r.id, r.origin, r.destination, r.departure_at, r.price_per_seat
+    SELECT r.id, r.origin, r.destination, r.departure_at, r.arrival_at, r.price_per_seat,
+           r.origin_lat, r.origin_lng, r.dest_lat, r.dest_lng, r.distance_km
     FROM rides r
     LEFT JOIN ride_stops s ON s.ride_id = r.id
-    WHERE s.id IS NULL
+    WHERE s.id IS NULL AND r.origin_lat IS NOT NULL AND r.origin_lng IS NOT NULL
+      AND r.dest_lat IS NOT NULL AND r.dest_lng IS NOT NULL
   `);
   for (const r of legacyRides) {
     await db.execute(
       `INSERT INTO ride_stops (ride_id, stop_order, city_name, address, lat, lng, arrival_at, distance_from_start_km, price_from_start)
-       VALUES (?, 0, ?, ?, 18.5204, 73.8567, ?, 0, 0),
-              (?, 1, ?, ?, 19.0760, 72.8777, DATE_ADD(?, INTERVAL 3 HOUR), 150, ?)`,
-      [r.id, r.origin, r.origin, r.departure_at, r.id, r.destination, r.destination, r.departure_at, r.price_per_seat]
+       VALUES (?, 0, ?, ?, ?, ?, ?, 0, 0),
+              (?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+      [r.id, r.origin, r.origin, r.origin_lat, r.origin_lng, r.departure_at,
+       r.id, r.destination, r.destination, r.dest_lat, r.dest_lng, r.arrival_at,
+       r.distance_km || 0, r.price_per_seat]
     );
   }
 }

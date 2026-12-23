@@ -3,6 +3,8 @@ interface Window {
   L?: any;
   google?: any;
   AppleID?: any;
+  GOTOGETHER_ADSENSE?: { client: string; slot: string } | null;
+  adsbygoogle?: any[];
 }
 
 interface Error {

@@ -14,13 +14,6 @@
       "command": "py -m http.server 8080 --bind 127.0.0.1",
       "options": { "cwd": "${workspaceFolder}/web" },
       "problemMatcher": []
-    },
-    {
-      "label": "GoTogether: Seed web demo rides",
-      "type": "shell",
-      "command": "npm run seed:demo",
-      "options": { "cwd": "${workspaceFolder}/backend" },
-      "problemMatcher": []
     }
   ]
 }

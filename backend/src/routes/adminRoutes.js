@@ -34,12 +34,21 @@ router.get('/drivers', asyncRoute(async (req, res) => {
      FROM driver_profiles d JOIN users u ON u.id = d.user_id WHERE d.verification_status = ? ORDER BY d.created_at`,
     [status]
   );
-  res.json({ drivers: rows });
+  const { listMedia } = require('../services/vehicleMediaService');
+  const drivers = await Promise.all(rows.map(async row => ({ ...row, media: await listMedia(db, row.user_id) })));
+  res.json({ drivers });
 }));
 
 router.post('/drivers/:id/verify', asyncRoute(async (req, res) => {
   const { status, reviewNotes = '' } = req.body || {};
   if (!['verified', 'rejected'].includes(status)) return res.status(400).json({ error: 'Status must be verified or rejected' });
+  if (status === 'verified') {
+    const [[media]] = await db.execute(
+      'SELECT COUNT(*) AS total FROM driver_vehicle_media m JOIN driver_profiles d ON d.user_id = m.user_id WHERE d.id = ?',
+      [req.params.id]
+    );
+    if (Number(media.total) < 5) return res.status(400).json({ error: 'Ask the driver to submit five vehicle views first.' });
+  }
   const [result] = await db.execute(
     'UPDATE driver_profiles SET verification_status=?, review_notes=?, reviewed_by=?, reviewed_at=UTC_TIMESTAMP() WHERE id=?',
     [status, String(reviewNotes).slice(0, 1000), req.user.id, req.params.id]
