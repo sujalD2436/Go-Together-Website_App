@@ -15,16 +15,6 @@ router.get('/wallet', auth, asyncRoute(async (req, res) => {
   res.json(data);
 }));
 
-router.post('/wallet/topup', auth, asyncRoute(async (req, res) => {
-  const result = await paymentService.topupWallet(req.user.id, req.body?.amount);
-  res.json(result);
-}));
-
-router.post('/payouts', auth, allow('passenger', 'driver'), asyncRoute(async (req, res) => {
-  const result = await paymentService.requestPayout(req.user.id, req.body || {});
-  res.status(201).json(result);
-}));
-
 router.get('/receipts/:bookingId', auth, asyncRoute(async (req, res) => {
   const result = await paymentService.getBookingReceipt(req.user.id, Number(req.params.bookingId));
   res.json(result);

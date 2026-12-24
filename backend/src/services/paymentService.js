@@ -245,56 +245,6 @@ async function getWalletAndLedger(userId) {
   };
 }
 
-async function topupWallet(userId, amount) {
-  const amt = Number(amount);
-  if (!Number.isFinite(amt) || amt < 50 || amt > 50000) {
-    throw httpError('Top-up amount must be between ₹50 and ₹50,000');
-  }
-  const balance = await db.withTransaction(async (conn) => {
-    await conn.execute('UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?', [amt, userId]);
-    await conn.execute(
-      `INSERT INTO transactions (user_id, type, amount, gateway, gateway_ref, status, description)
-       VALUES (?, 'booking_payment', ?, 'sandbox_topup', ?, 'completed', ?)`,
-      [userId, amt, `TOPUP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`, `Wallet sandbox top-up (+₹${amt})`]
-    );
-    const [[u]] = await conn.execute('SELECT wallet_balance FROM users WHERE id = ?', [userId]);
-    return Number(u.wallet_balance);
-  });
-  return { message: `₹${amt} added to wallet`, walletBalance: balance };
-}
-
-async function requestPayout(driverId, { amount, payoutMethod = 'bank_upi', accountHint }) {
-  const amt = Number(amount);
-  if (!Number.isFinite(amt) || amt < 50) throw httpError('Minimum payout withdrawal is ₹50');
-  if (!str(accountHint, 100)) throw httpError('UPI ID or masked bank account is required');
-
-  return db.withTransaction(async (conn) => {
-    const [[u]] = await conn.execute('SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE', [driverId]);
-    if (!u || Number(u.wallet_balance) < amt) {
-      throw httpError(`Insufficient wallet balance (₹${u?.wallet_balance || 0} available)`);
-    }
-
-    await conn.execute('UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?', [amt, driverId]);
-    const [pRes] = await conn.execute(
-      `INSERT INTO payout_requests (driver_id, amount, payout_method, account_hint, status, processed_at)
-       VALUES (?, ?, ?, ?, 'processed', UTC_TIMESTAMP())`,
-      [driverId, amt, String(payoutMethod).slice(0, 60), accountHint.trim()]
-    );
-    await conn.execute(
-      `INSERT INTO transactions (user_id, type, amount, gateway, gateway_ref, status, description)
-       VALUES (?, 'payout', ?, ?, ?, 'completed', ?)`,
-      [driverId, amt, payoutMethod, `PO-${pRes.insertId}`, `Driver payout to ${accountHint.trim()}`]
-    );
-    const [[updated]] = await conn.execute('SELECT wallet_balance FROM users WHERE id = ?', [driverId]);
-    return {
-      payoutId: pRes.insertId,
-      amount: amt,
-      status: 'processed',
-      walletBalance: Number(updated.wallet_balance),
-      message: `₹${amt} payout processed to ${accountHint.trim()}`,
-    };
-  });
-}
 
 async function getBookingReceipt(userId, bookingId) {
   const [rows] = await db.execute(
@@ -350,7 +300,5 @@ module.exports = {
   startRide,
   completeRide,
   getWalletAndLedger,
-  topupWallet,
-  requestPayout,
   getBookingReceipt,
 };

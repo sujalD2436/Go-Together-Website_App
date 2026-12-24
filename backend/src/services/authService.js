@@ -2,8 +2,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const db = require('../config/database');
 const { USER_AUTH_COLS } = require('../middleware/auth');
-const { sendOtp } = require('../adapters/smsAdapter');
-const { verifyOAuthPayload } = require('../adapters/oauthAdapter');
+const { sendOtpEmail } = require('../adapters/emailAdapter');
 const { emailOk, phoneOk, normalizePhone, str, tokenFor, toMysqlDatetime } = require('../utils/helpers');
 
 function httpError(message, status = 400) {
@@ -88,141 +87,75 @@ async function loginEmail({ email, password }) {
   return { token: tokenFor(user), user: sanitizeUser(user) };
 }
 
-async function requestOtp({ identifier, channel = 'phone', purpose = 'login' }) {
-  if (!['phone', 'email'].includes(channel)) throw httpError('Channel must be phone or email', 400);
-  if (!['login', 'verify'].includes(purpose)) throw httpError('Purpose must be login or verify', 400);
+async function requestOtp({ email, purpose = 'login' }) {
+  if (!emailOk(email)) throw httpError('Valid email address is required');
+  if (!['login', 'verify'].includes(purpose)) throw httpError('Purpose must be login or verify');
+  const to = email.trim().toLowerCase();
 
-  let normalized = '';
-  if (channel === 'phone') {
-    normalized = normalizePhone(identifier);
-    if (!phoneOk(normalized)) throw httpError('Valid phone number is required', 400);
-  } else {
-    if (!emailOk(identifier)) throw httpError('Valid email address is required', 400);
-    normalized = identifier.trim().toLowerCase();
+  const [recent] = await db.execute(
+    "SELECT 1 FROM otp_codes WHERE identifier = ? AND channel = 'email' AND created_at > NOW() - INTERVAL 60 SECOND", [to]);
+  if (recent.length) throw httpError('Wait a minute before requesting another code', 429);
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const [ins] = await db.execute(
+    `INSERT INTO otp_codes (identifier, channel, purpose, code_hash, expires_at)
+     VALUES (?, 'email', ?, ?, ?)`,
+    [to, purpose, await bcrypt.hash(code, 10), toMysqlDatetime(new Date(Date.now() + 10 * 60 * 1000))]);
+  try {
+    await sendOtpEmail(to, code);
+  } catch (e) {
+    await db.execute('DELETE FROM otp_codes WHERE id = ?', [ins.insertId]);
+    throw httpError('Could not send the email. Try again later.', 502);
   }
-
-  const code = String(crypto.randomInt(100000, 999999));
-  const codeHash = await bcrypt.hash(code, 10);
-  const expiresAt = toMysqlDatetime(new Date(Date.now() + 10 * 60 * 1000));
-
-  await db.execute(
-    `INSERT INTO otp_codes (identifier, channel, purpose, code_hash, debug_code, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [normalized, channel, purpose, codeHash, process.env.NODE_ENV !== 'production' ? code : null, expiresAt]
-  );
-
-  const delivery = await sendOtp({ identifier: normalized, channel, code, purpose });
-  return {
-    message: `Verification code sent to ${normalized}`,
-    identifier: normalized,
-    channel,
-    expiresInSeconds: 600,
-    ...(delivery.debugCode ? { devOtp: delivery.debugCode } : {}),
-  };
+  return { message: `Verification code sent to ${to}` };
 }
 
-async function consumeOtp({ identifier, channel, purpose, code }) {
+async function consumeOtp({ identifier, purpose, code }) {
   const [rows] = await db.execute(
-    `SELECT * FROM otp_codes
-     WHERE identifier = ? AND channel = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > UTC_TIMESTAMP()
-     ORDER BY id DESC LIMIT 1`,
-    [identifier, channel, purpose]
-  );
-  if (!rows.length) throw httpError('Verification code expired or not found', 400);
-  const record = rows[0];
-  if (record.attempts >= 5) throw httpError('Too many failed attempts; request a new code', 429);
-
-  const valid = await bcrypt.compare(String(code || '').trim(), record.code_hash);
-  if (!valid) {
-    await db.execute('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?', [record.id]);
-    throw httpError('Invalid verification code', 401);
-  }
-  await db.execute('UPDATE otp_codes SET consumed_at = UTC_TIMESTAMP() WHERE id = ?', [record.id]);
+    `SELECT id, code_hash FROM otp_codes
+     WHERE identifier = ? AND channel = 'email' AND purpose = ? AND consumed_at IS NULL AND expires_at > UTC_TIMESTAMP()
+     ORDER BY id DESC LIMIT 1`, [identifier, purpose]);
+  if (!rows.length) throw httpError('Verification code expired or not found');
+  const [tried] = await db.execute('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ? AND attempts < 5', [rows[0].id]);
+  if (!tried.affectedRows) throw httpError('Too many failed attempts; request a new code', 429);
+  if (!(await bcrypt.compare(String(code || '').trim(), rows[0].code_hash))) throw httpError('Invalid verification code', 401);
+  const [used] = await db.execute('UPDATE otp_codes SET consumed_at = UTC_TIMESTAMP() WHERE id = ? AND consumed_at IS NULL', [rows[0].id]);
+  if (!used.affectedRows) throw httpError('Code already used', 401);
 }
 
-async function loginWithPhoneOtp({ phone, code, name, role = 'passenger' }) {
-  const normalized = normalizePhone(phone);
-  if (!phoneOk(normalized) || !str(code, 12)) {
-    throw httpError('Valid phone number and OTP code are required', 400);
-  }
-  await consumeOtp({ identifier: normalized, channel: 'phone', purpose: 'login', code });
+async function loginWithEmailOtp({ email, code, name, role = 'passenger' }) {
+  if (!emailOk(email) || !str(code, 12)) throw httpError('Valid email and OTP code are required');
+  const to = email.trim().toLowerCase();
+  await consumeOtp({ identifier: to, purpose: 'login', code });
 
-  const [existing] = await db.execute(`SELECT ${USER_AUTH_COLS} FROM users WHERE phone = ?`, [normalized]);
-  let user;
-  if (existing.length) {
-    user = existing[0];
+  const [existing] = await db.execute(`SELECT ${USER_AUTH_COLS} FROM users WHERE email = ?`, [to]);
+  let user = existing[0];
+  if (user) {
     if (user.status !== 'active') throw httpError('Account suspended', 403);
-    if (!user.phone_verified) {
-      await db.execute('UPDATE users SET phone_verified = TRUE WHERE id = ?', [user.id]);
-      user.phone_verified = 1;
+    // An unverified password may have been set by someone else using this email.
+    if (!user.email_verified) {
+      await db.execute('UPDATE users SET email_verified = TRUE, password_hash = NULL WHERE id = ?', [user.id]);
+      user.email_verified = 1;
     }
   } else {
-    const memberName = str(name, 120) ? name.trim() : `Traveller ${normalized.slice(-4)}`;
-    const safeRole = ['passenger', 'driver'].includes(role) ? role : 'passenger';
-    const [res] = await db.execute(
-      `INSERT INTO users (name, phone, role, phone_verified) VALUES (?, ?, ?, TRUE)`,
-      [memberName, normalized, safeRole]
-    );
+    const [res] = await db.execute('INSERT INTO users (name, email, role, email_verified) VALUES (?, ?, ?, TRUE)',
+      [str(name, 120) ? name.trim() : to.split('@')[0].slice(0, 120), to, role === 'driver' ? 'driver' : 'passenger']);
     user = await fetchUserById(res.insertId);
   }
-
   return { token: tokenFor(user), user: sanitizeUser(user) };
 }
 
-async function verifyContactForUser(userId, { channel, identifier, code }) {
-  if (!['phone', 'email'].includes(channel) || !str(code, 12)) {
-    throw httpError('Channel (phone/email) and code are required', 400);
-  }
-  const normalized = channel === 'phone' ? normalizePhone(identifier) : String(identifier || '').trim().toLowerCase();
-  if (channel === 'phone' && !phoneOk(normalized)) throw httpError('Invalid phone number', 400);
-  if (channel === 'email' && !emailOk(normalized)) throw httpError('Invalid email address', 400);
-
-  await consumeOtp({ identifier: normalized, channel, purpose: 'verify', code });
-
+async function verifyContactForUser(userId, { identifier, code }) {
+  if (!emailOk(identifier) || !str(code, 12)) throw httpError('Email and code are required');
+  const to = identifier.trim().toLowerCase();
+  await consumeOtp({ identifier: to, purpose: 'verify', code });
   try {
-    if (channel === 'phone') {
-      await db.execute('UPDATE users SET phone = ?, phone_verified = TRUE WHERE id = ?', [normalized, userId]);
-    } else {
-      await db.execute('UPDATE users SET email = ?, email_verified = TRUE WHERE id = ?', [normalized, userId]);
-    }
+    await db.execute('UPDATE users SET email = ?, email_verified = TRUE WHERE id = ?', [to, userId]);
   } catch (e) {
-    if (e.code === 'ER_DUP_ENTRY') throw httpError(`That ${channel} is already linked to another account`, 409);
+    if (e.code === 'ER_DUP_ENTRY') throw httpError('That email is already linked to another account', 409);
     throw e;
   }
-
-  const user = await fetchUserById(userId);
-  return { message: `${channel === 'phone' ? 'Phone' : 'Email'} verified`, user: sanitizeUser(user) };
-}
-
-async function loginWithOAuth({ provider, idToken, email, name, role = 'passenger' }) {
-  const identity = await verifyOAuthPayload({ provider, idToken, email, name });
-
-  let [rows] = await db.execute(
-    `SELECT ${USER_AUTH_COLS} FROM users WHERE (oauth_provider = ? AND oauth_subject = ?) OR email = ? LIMIT 1`,
-    [identity.provider, identity.subject, identity.email]
-  );
-
-  let user;
-  if (rows.length) {
-    user = rows[0];
-    if (user.status !== 'active') throw httpError('Account suspended', 403);
-    await db.execute(
-      `UPDATE users SET oauth_provider = COALESCE(oauth_provider, ?), oauth_subject = COALESCE(oauth_subject, ?),
-       email_verified = GREATEST(email_verified, ?), avatar_url = COALESCE(avatar_url, ?) WHERE id = ?`,
-      [identity.provider, identity.subject, identity.emailVerified ? 1 : 0, identity.avatarUrl, user.id]
-    );
-    user = await fetchUserById(user.id);
-  } else {
-    const safeRole = ['passenger', 'driver'].includes(role) ? role : 'passenger';
-    const [res] = await db.execute(
-      `INSERT INTO users (name, email, role, avatar_url, email_verified, oauth_provider, oauth_subject)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [identity.name, identity.email, safeRole, identity.avatarUrl, identity.emailVerified ? 1 : 0, identity.provider, identity.subject]
-    );
-    user = await fetchUserById(res.insertId);
-  }
-
-  return { token: tokenFor(user), user: sanitizeUser(user), sandbox: identity.sandbox };
+  return { message: 'Email verified', user: sanitizeUser(await fetchUserById(userId)) };
 }
 
 module.exports = {
@@ -230,7 +163,6 @@ module.exports = {
   registerEmail,
   loginEmail,
   requestOtp,
-  loginWithPhoneOtp,
+  loginWithEmailOtp,
   verifyContactForUser,
-  loginWithOAuth,
 };

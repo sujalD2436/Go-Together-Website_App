@@ -1,7 +1,4 @@
 require('dotenv').config();
-const otpDb = require('./config/database');
-const otpPool = typeof otpDb.execute === 'function' ? otpDb : otpDb.pool;
-const { createEmailOtpRouter } = require('./routes/emailOtpRoutes');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
@@ -37,7 +34,6 @@ const app = express();
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' }, contentSecurityPolicy: false }));
 app.use(cors({ origin: process.env.WEB_ORIGIN ? process.env.WEB_ORIGIN.split(',') : true }));
 app.use(express.json({ limit: '512kb' }));
-app.use('/api/auth/email-otp', createEmailOtpRouter(otpPool));
 app.use('/api/', rateLimit({ windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: true, legacyHeaders: false }));
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'gotogether-api' }));

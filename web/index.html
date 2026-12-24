@@ -200,16 +200,11 @@
         <div class="auth-art"><span class="auth-art-orbit orbit-a"></span><span class="auth-art-orbit orbit-b"></span><div class="auth-car"><div></div><i></i><i></i></div><p>Better journeys.<br><em>Shared together.</em></p><small>Find your people. Find your way.</small></div>
         <div class="auth-card">
           <button class="back-link" data-screen="home">← <span>Back to home</span></button>
-          <p class="eyebrow">WELCOME TO GO TOGETHER</p><h1 id="authTitle">Good to see you.</h1><p class="muted" id="authHint">Sign in with Email, Phone OTP, or OAuth.</p>
-          <div class="oauth-row">
-            <div id="googleOAuthSlot" class="oauth-provider-slot"><button type="button" class="oauth-btn" data-oauth="google">G Continue with Google</button></div>
-            <button type="button" class="oauth-btn" data-oauth="apple">Continue with Apple</button>
-          </div>
-          <div class="divider-or">OR</div>
+          <p class="eyebrow">WELCOME TO GO TOGETHER</p><h1 id="authTitle">Good to see you.</h1><p class="muted" id="authHint">Log in with your password or an email code.</p>
           <div class="auth-tabs" role="tablist">
             <button id="loginTab" class="active" type="button" role="tab">Email Login</button>
             <button id="registerTab" type="button" role="tab">Create Account</button>
-            <button id="otpTab" type="button" role="tab">Phone OTP</button>
+            <button id="otpTab" type="button" role="tab">Email OTP</button>
           </div>
           <form id="authForm" class="stack-form">
             <label id="nameWrap" class="form-field hidden">Your name<input name="name" id="authName" placeholder="e.g. Aanya Shah" autocomplete="name"></label>
@@ -217,7 +212,7 @@
             <label id="passwordWrap" class="form-field">Password<input name="password" type="password" minlength="10" placeholder="At least 10 characters" autocomplete="current-password"></label>
             <label id="roleWrap" class="form-field hidden">Primary role<select name="role"><option value="passenger">Traveller / Passenger</option><option value="driver">Driver &amp; Traveller</option></select></label>
             <div id="otpWrap" class="stack-form hidden">
-              <label class="form-field">Phone number<input name="phone" id="otpPhone" placeholder="+91 98765 43210" autocomplete="tel"></label>
+              <label class="form-field">Email address<input name="otpEmail" id="otpEmail" type="email" placeholder="you@example.com" autocomplete="email"></label>
               <button type="button" class="button button-outline button-small" id="requestOtpBtn">Send 6-digit OTP</button>
               <div id="otpCodeWrap" class="stack-form hidden">
                 <label class="form-field">Enter OTP code<input name="otpCode" id="otpCodeInput" placeholder="6-digit code" maxlength="6"></label>
