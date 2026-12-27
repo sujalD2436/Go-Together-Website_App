@@ -105,6 +105,7 @@ async function requestOtp({ email, purpose = 'login' }) {
   try {
     await sendOtpEmail(to, code);
   } catch (e) {
+        console.error(e.message);
     await db.execute('DELETE FROM otp_codes WHERE id = ?', [ins.insertId]);
     throw httpError('Could not send the email. Try again later.', 502);
   }
