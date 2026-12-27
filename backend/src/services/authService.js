@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const db = require('../config/database');
 const { USER_AUTH_COLS } = require('../middleware/auth');
+const { OAuth2Client } = require('google-auth-library');
 const { sendOtpEmail } = require('../adapters/emailAdapter');
 const { emailOk, phoneOk, normalizePhone, str, tokenFor, toMysqlDatetime } = require('../utils/helpers');
 
@@ -158,7 +159,31 @@ async function verifyContactForUser(userId, { identifier, code }) {
   return { message: 'Email verified', user: sanitizeUser(await fetchUserById(userId)) };
 }
 
+async function loginWithGoogle(idToken) {
+  if (!process.env.GOOGLE_CLIENT_ID) throw httpError('Google sign-in is not set up', 503);
+  const ticket = await new OAuth2Client().verifyIdToken({ idToken, audience: process.env.GOOGLE_CLIENT_ID })
+    .catch(() => { throw httpError('Google sign-in failed', 401); });
+  const g = ticket.getPayload();
+  if (!g.email_verified) throw httpError('Google email is not verified', 401);
+  const email = g.email.toLowerCase();
+
+  const [rows] = await db.execute(`SELECT ${USER_AUTH_COLS} FROM users WHERE email = ?`, [email]);
+  let user = rows[0];
+  if (!user) {
+    const [r] = await db.execute('INSERT INTO users (name, email, role, email_verified) VALUES (?, ?, ?, TRUE)',
+      [(g.name || email.split('@')[0]).slice(0, 120), email, 'passenger']);
+    user = await fetchUserById(r.insertId);
+  } else if (user.status !== 'active') {
+    throw httpError('Account suspended', 403);
+  } else if (!user.email_verified) {
+    await db.execute('UPDATE users SET email_verified = TRUE, password_hash = NULL WHERE id = ?', [user.id]);
+    user.email_verified = 1;
+  }
+  return { token: tokenFor(user), user: sanitizeUser(user) };
+}
+
 module.exports = {
+  loginWithGoogle,
   sanitizeUser,
   registerEmail,
   loginEmail,

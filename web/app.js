@@ -959,3 +959,32 @@ window.addEventListener('hashchange', () => {
 });
 if (window.location.hash.startsWith('#track/')) showScreen('track');
 setTimeout(() => $('splash').classList.add('splash-hidden'), 720);
+
+async function setupGoogleLogin() {
+  const { googleClientId } = await api('/auth/config');
+  if (!googleClientId) return;
+  const script = document.createElement('script');
+  script.src = 'https://accounts.google.com/gsi/client';
+  script.onload = () => {
+    window.google.accounts.id.initialize({
+      client_id: googleClientId,
+      callback: async ({ credential }) => {
+        try {
+          const result = await api('/auth/google', { method: 'POST', body: JSON.stringify({ idToken: credential }) });
+          token = result.token;
+          user = result.user;
+          localStorage.setItem('gt_token', token);
+          localStorage.setItem('gt_user', JSON.stringify(user));
+          setAccount();
+          showScreen('home');
+          notify(`Welcome, ${user.name}.`, 'success');
+        } catch (error) {
+          notify(error.message, 'error');
+        }
+      },
+    });
+    window.google.accounts.id.renderButton($('googleBtn'), { theme: 'outline', size: 'large' });
+  };
+  document.head.appendChild(script);
+}
+setupGoogleLogin().catch(() => {});

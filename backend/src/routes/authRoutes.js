@@ -33,4 +33,12 @@ router.post('/verify-contact', auth, asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
+router.get('/config', (req, res) => {
+  res.json({ googleClientId: process.env.GOOGLE_CLIENT_ID || '' });
+});
+
+router.post('/google', asyncRoute(async (req, res) => {
+  res.json(await authService.loginWithGoogle((req.body || {}).idToken));
+}));
+
 module.exports = router;
