@@ -703,10 +703,15 @@ async function submitRide(event) {
     seatsTotal: Number(formValues.seatsTotal),
     pricePerSeat: Number(formValues.pricePerSeat),
   };
+  for (const key of ['origin', 'destination']) {
+   const { lat, lng } = form.elements[key].dataset;
+   if (lat && lng) values[key] = { name: values[key], lat: Number(lat), lng: Number(lng) };
+  }
   try {
     const result = await api('/rides', {method:'POST', body:JSON.stringify(values)});
     notify(`Ride #${result.id} is published.`, 'success');
     form.reset();
+    ['origin', 'destination'].forEach((key) => { delete form.elements[key].dataset.lat; delete form.elements[key].dataset.lng; });
     setDateMinimums();
   } catch (error) { notify(error.message, 'error'); }
 }

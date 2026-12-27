@@ -253,7 +253,7 @@
         <section class="panel-card">
           <p class="eyebrow">PUBLISH A RIDE</p><h2>Share your route</h2><p class="muted" id="publishHelp">You can publish rides after your driver profile is verified.</p>
           <form id="rideForm" class="stack-form">
-            <div class="form-columns"><label class="form-field">From<input name="origin" required placeholder="Leaving from"></label><label class="form-field">To<input name="destination" required placeholder="Going to"></label></div>
+            <div class="form-columns"><label class="form-field">From<input name="origin" data-ac="origin" autocomplete="off" required placeholder="Leaving from"></label><label class="form-field">To<input name="destination" data-ac="destination" autocomplete="off" required placeholder="Going to"></label></div>
             <label class="form-field">Departure date and time<input name="departureAt" type="datetime-local" required></label>
             <div class="form-columns"><label class="form-field">Seats<select name="seatsTotal"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select></label><label class="form-field">Price per seat (₹)<input name="pricePerSeat" type="number" min="0" step="1" required></label></div>
             <label class="form-field">Booking mode<select name="bookingMode"><option value="instant">Instant booking</option><option value="manual">Manual approval</option></select></label>

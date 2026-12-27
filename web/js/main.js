@@ -7,6 +7,7 @@ import { initHeroSlideshow } from './slideshow.js';
 initHeroSlideshow();
 
 function copySelectedPlace(input, place) {
+  if (input.form?.id === 'rideForm') return;
   const otherForm = /** @type {HTMLFormElement | null} */ (document.getElementById(input.form?.id === 'searchForm' ? 'quickSearchForm' : 'searchForm'));
   const matchingInput = /** @type {HTMLInputElement | null} */ (otherForm?.elements.namedItem(input.name));
   if (!matchingInput) return;

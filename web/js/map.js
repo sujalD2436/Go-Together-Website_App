@@ -252,60 +252,67 @@ export function attachAutocomplete(input, onSelect) {
 
 function openLocationPicker(input, onSelect) {
   const title = input.name === 'origin' ? 'Choose your starting point' : 'Choose your destination';
-  const body = openModal(title, `<p class="muted">Click the map to look up an address, then choose it to fill this field.</p><div id="locationPickerMap" class="map-picker-map" role="application" aria-label="Pick a location on the map"></div><p id="locationPickerStatus" class="map-picker-status" aria-live="polite">Click anywhere on the map to choose a location.</p><div class="map-picker-actions"><button type="button" class="button button-primary" id="useMapLocation" disabled>Use this location</button></div>`);
+  const body = openModal(title, `<p class="muted">Click the map to drop a pin, or use your current location.</p><div id="locationPickerMap" class="map-picker-map" role="application" aria-label="Pick a location on the map"></div><p id="locationPickerStatus" class="map-picker-status" aria-live="polite">Click anywhere on the map to choose a location.</p><div class="map-picker-actions"><button type="button" class="button button-outline" id="locateMe">📍 Use my current location</button><button type="button" class="button button-primary" id="useMapLocation" disabled>Use this location</button></div>`);
   const mapEl = body.querySelector('#locationPickerMap');
   const status = body.querySelector('#locationPickerStatus');
   const useButton = body.querySelector('#useMapLocation');
   if (!window.L) {
-    status.textContent = 'The map library did not load. Use the place suggestions or check your internet connection.';
+    status.textContent = 'The map library did not load. Check your internet connection.';
     return;
   }
 
-  const hasPreviousPoint = Number.isFinite(Number(input.dataset.lat)) && Number.isFinite(Number(input.dataset.lng));
-  const initialPoint = hasPreviousPoint ? [Number(input.dataset.lat), Number(input.dataset.lng)] : [20.5937, 78.9629];
-  const map = window.L.map(mapEl, { scrollWheelZoom: false }).setView(initialPoint, hasPreviousPoint ? 13 : 5);
+  const hasPoint = Boolean(input.dataset.lat && input.dataset.lng);
+  const start = hasPoint ? [Number(input.dataset.lat), Number(input.dataset.lng)] : [20.5937, 78.9629];
+  const map = window.L.map(mapEl, { scrollWheelZoom: false }).setView(start, hasPoint ? 13 : 5);
   window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
+    attribution: '&copy; OpenStreetMap contributors',
     maxZoom: 19,
   }).addTo(map);
-  let marker = null;
-  let selectedPlace = null;
-  let lookupVersion = 0;
   setTimeout(() => map.invalidateSize(), 120);
 
-  const modalRoot = document.getElementById('modalRoot');
-  const cleanupMap = (event) => {
-    if (event.target.id === 'closeModalBtn' || event.target.id === 'activeModal') {
-      map.remove();
-      modalRoot.removeEventListener('click', cleanupMap);
-    }
-  };
-  modalRoot.addEventListener('click', cleanupMap);
+  let marker = null;
+  let selectedPlace = null;
+  let version = 0;
 
-  map.on('click', async ({ latlng }) => {
-    const currentLookup = ++lookupVersion;
+  const pick = async (latlng) => {
+    const current = ++version;
     selectedPlace = null;
     useButton.disabled = true;
     status.textContent = 'Finding the nearest address…';
     if (marker) marker.remove();
     marker = window.L.circleMarker(latlng, { radius: 9, color: '#fff', weight: 3, fillColor: '#19745e', fillOpacity: 1 }).addTo(map);
     try {
-      const result = await api(`/geo/reverse?lat=${encodeURIComponent(latlng.lat)}&lng=${encodeURIComponent(latlng.lng)}`);
-      if (currentLookup !== lookupVersion) return;
-      selectedPlace = result.place;
+      const result = await api(`/geo/reverse?lat=${latlng.lat}&lng=${latlng.lng}`);
+      if (current !== version) return;
+      selectedPlace = { ...result.place, lat: latlng.lat, lng: latlng.lng };
       status.textContent = `${selectedPlace.name} · ${selectedPlace.address}`;
       useButton.disabled = false;
     } catch (error) {
-      if (currentLookup !== lookupVersion) return;
-      status.textContent = error.message || 'No address was found there. Try another nearby point.';
+      if (current === version) status.textContent = error.message;
     }
-  });
+  };
+  map.on('click', ({ latlng }) => pick(latlng));
+
+  const locate = () => {
+    if (!navigator.geolocation) { status.textContent = 'This browser cannot share location.'; return; }
+    status.textContent = 'Getting your location…';
+    const before = version;
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (!mapEl.isConnected || before !== version) return;
+      const point = { lat: coords.latitude, lng: coords.longitude };
+      map.setView(point, coords.accuracy < 200 ? 16 : 13);
+      pick(point);
+    }, (error) => {
+      if (before === version) status.textContent = `Could not get location (${error.code}: ${error.message}). Click the map instead.`;
+    }, { enableHighAccuracy: false, timeout: 20000, maximumAge: 60000 });
+  };
+  body.querySelector('#locateMe').addEventListener('click', locate);
+  if (input.name === 'origin' && !hasPoint) locate();
 
   useButton.addEventListener('click', () => {
     if (!selectedPlace) return;
     onSelect(selectedPlace);
     map.remove();
-    modalRoot.removeEventListener('click', cleanupMap);
     closeModal();
   });
 }
